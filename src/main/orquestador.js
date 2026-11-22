@@ -101,11 +101,9 @@ function crearOrquestador(deps) {
     // Se marca de inmediato: el audio puede llegar antes de que termine
     // la restauración del sonido.
     esperandoAudio = g;
-    // Si el sistema está silenciado, el tono se toca después de restaurar
-    // el audio; si no, no se oiría.
-    pastilla.enviar('grabar:detener', { tono: !g.silenciado });
+    // Solo se silencian las demás apps, no esta: el tono suena de inmediato.
+    pastilla.enviar('grabar:detener', { tono: true });
     const restaurado = sistema.restaurarAudio();
-    if (g.silenciado) restaurado.then(() => pastilla.enviar('tono', 'detener'));
     // En modo comando la selección se copia al soltar el atajo: copiarla con
     // Alt+Win presionadas mandaría otra combinación.
     if (g.modo === 'comando') {
@@ -123,10 +121,8 @@ function crearOrquestador(deps) {
     if (g && !silencioso) cancelada = { g, hasta: ahora().getTime() + VENTANA_DESHACER_MS };
     grabacion = null;
     esperandoAudio = null;
-    const tonoDespues = !!(g && g.silenciado && !silencioso);
-    pastilla.enviar('grabar:cancelar', { tono: !!g && !silencioso && !tonoDespues, silencioso });
+    pastilla.enviar('grabar:cancelar', { tono: !!g && !silencioso, silencioso });
     await sistema.restaurarAudio();
-    if (tonoDespues) pastilla.enviar('tono', 'cancelar');
   }
 
   function errorGrabacion(tipo) {

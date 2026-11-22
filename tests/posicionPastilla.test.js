@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { posicionPastilla, cursorSobrePastilla } from '../src/main/posicionPastilla.js';
+import { posicionPastilla, ladoMasCercano, cursorSobrePastilla } from '../src/main/posicionPastilla.js';
 
-const principal = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
-const segunda = { workArea: { x: 1920, y: 0, width: 1280, height: 1000 } };
 const tam = { ancho: 300, alto: 64 };
 
 describe('cursorSobrePastilla', () => {
@@ -22,20 +20,48 @@ describe('cursorSobrePastilla', () => {
 });
 
 describe('posicionPastilla', () => {
-  it('sin posición guardada va abajo al centro de la pantalla principal', () => {
-    expect(posicionPastilla(null, [principal], principal, tam)).toEqual({ x: 810, y: 1040 - 64 - 40 });
+  const principal = { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  const segunda = { id: 2, workArea: { x: 1920, y: 0, width: 1280, height: 1000 } };
+
+  it('sin nada guardado va abajo al centro de la pantalla principal', () => {
+    expect(posicionPastilla(null, [principal], principal, tam)).toEqual({ lado: 'abajo', pantalla: 1, x: 810, y: 1040 - 64 - 40, width: 300, height: 64 });
   });
 
-  it('respeta una posición guardada que está dentro de una pantalla', () => {
-    expect(posicionPastilla({ x: 20, y: 500 }, [principal], principal, tam)).toEqual({ x: 20, y: 500 });
-    expect(posicionPastilla({ x: 2500, y: 300 }, [principal, segunda], principal, tam)).toEqual({ x: 2500, y: 300 });
+  it('una posición vieja en coordenadas (que pudo quedar fuera de pantalla) vuelve abajo', () => {
+    expect(posicionPastilla({ x: 195, y: 1229 }, [principal], principal, tam)).toMatchObject({ lado: 'abajo', x: 810, y: 936 });
   });
 
-  it('si la pantalla donde estaba ya no existe, vuelve al lugar por defecto', () => {
-    expect(posicionPastilla({ x: 2500, y: 300 }, [principal], principal, tam)).toEqual({ x: 810, y: 936 });
+  it('arriba va centrada arriba, horizontal', () => {
+    expect(posicionPastilla({ lado: 'arriba', pantalla: 1 }, [principal], principal, tam)).toEqual({ lado: 'arriba', pantalla: 1, x: 810, y: 16, width: 300, height: 64 });
   });
 
-  it('si quedó medio afuera, la mete en el borde', () => {
-    expect(posicionPastilla({ x: 1800, y: 1010 }, [principal], principal, tam)).toEqual({ x: 1620, y: 976 });
+  it('a los lados va centrada y vertical (la ventana se gira)', () => {
+    expect(posicionPastilla({ lado: 'izquierda', pantalla: 1 }, [principal], principal, tam)).toEqual({ lado: 'izquierda', pantalla: 1, x: 16, y: 370, width: 64, height: 300 });
+    expect(posicionPastilla({ lado: 'derecha', pantalla: 1 }, [principal], principal, tam)).toEqual({ lado: 'derecha', pantalla: 1, x: 1920 - 64 - 16, y: 370, width: 64, height: 300 });
+  });
+
+  it('respeta la segunda pantalla si sigue conectada', () => {
+    expect(posicionPastilla({ lado: 'derecha', pantalla: 2 }, [principal, segunda], principal, tam)).toMatchObject({ pantalla: 2, x: 1920 + 1280 - 64 - 16, y: 350 });
+  });
+
+  it('si la pantalla ya no existe, conserva el lado en la principal', () => {
+    expect(posicionPastilla({ lado: 'derecha', pantalla: 2 }, [principal], principal, tam)).toMatchObject({ lado: 'derecha', pantalla: 1, x: 1840 });
+  });
+
+  it('un lado desconocido se toma como abajo', () => {
+    expect(posicionPastilla({ lado: 'diagonal', pantalla: 1 }, [principal], principal, tam)).toMatchObject({ lado: 'abajo' });
+  });
+});
+
+describe('ladoMasCercano', () => {
+  const r = { x: 0, y: 0, width: 1920, height: 1040 };
+  it('elige el borde más cercano al cursor', () => {
+    expect(ladoMasCercano({ x: 900, y: 1000 }, r)).toBe('abajo');
+    expect(ladoMasCercano({ x: 900, y: 30 }, r)).toBe('arriba');
+    expect(ladoMasCercano({ x: 40, y: 500 }, r)).toBe('izquierda');
+    expect(ladoMasCercano({ x: 1880, y: 500 }, r)).toBe('derecha');
+  });
+  it('funciona en una segunda pantalla', () => {
+    expect(ladoMasCercano({ x: 1950, y: 500 }, { x: 1920, y: 0, width: 1280, height: 1000 })).toBe('izquierda');
   });
 });

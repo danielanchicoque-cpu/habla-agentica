@@ -1,5 +1,14 @@
 # Cambios
 
+## Sin publicar
+
+**La pastilla tiene cuatro lugares fijos.** Abajo, arriba, a la izquierda o a la derecha, siempre centrada en ese borde. Arrástrala y al soltarla salta al borde más cercano; en los lados se pone vertical. Ya no se guarda en coordenadas: si cambias de pantalla o de resolución vuelve a ubicarse sola y no se puede perder fuera de la pantalla. Quien la tenía perdida la verá otra vez abajo al centro.
+
+**Silenciar ya no apaga la app.** Al grabar se silencian las demás apps una por una (como el mezclador de volumen de Windows), no la salida completa, así que los tonos de empezar, terminar y cancelar siempre se oyen y suenan al instante. Si una app ya estaba silenciada, se respeta. Si algo falla y queda una app silenciada sin grabación en curso, se le devuelve el sonido sola a los dos segundos; también al cerrar la app.
+
+**Arreglos.**
+- Los botones ✕ y ✓ de la pastilla responden al clic aunque Windows no le entregue el clic a la ventana (se reconocen también desde el gancho global del mouse).
+
 ## 0.2.0
 
 **Se actualiza sola.** Desde esta versión la app busca versiones nuevas en GitHub, las descarga en segundo plano y avisa para reiniciar. También hay un botón en Ajustes → Actualizaciones. Quien tenga la 0.1.0 debe instalar la 0.2.0 a mano una vez; de ahí en adelante se actualiza sola.

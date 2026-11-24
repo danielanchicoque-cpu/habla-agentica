@@ -49,6 +49,8 @@ function contarPalabras(t) {
 
 function crearOrquestador(deps) {
   const { almacen, dirAudios, generarId, ahora, secretos, sistema, pegador, pastilla, groq, aprendiz } = deps;
+  // Muestra el texto con un botón Copiar cuando no hay dónde pegarlo.
+  const mostrarCopiar = deps.mostrarCopiar || null;
   const oyentes = [];
   let grabacion = null; // { modo, proceso: Promise<string>, seleccion: Promise<string>|null }
   let esperandoAudio = null;
@@ -231,6 +233,13 @@ function crearOrquestador(deps) {
     // Se guarda antes de pegar: si el portapapeles falla, el texto no se pierde.
     const entrada = { ...base, crudo, pulido, palabras: contarPalabras(pulido), promptUsado, estado, tiempos };
     guardarEntrada(entrada);
+    // Sin un campo de texto con el foco (p. ej. el escritorio), Ctrl+V no
+    // haría nada: se muestra el texto para copiarlo.
+    if (pegar && mostrarCopiar && sistema.campoEditable && (await sistema.campoEditable()) === 'no') {
+      mostrarCopiar(pulido);
+      emitir('reposo');
+      return;
+    }
     if (pegar) {
       try {
         const t2 = Date.now();

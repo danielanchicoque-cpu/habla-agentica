@@ -16,7 +16,7 @@ const { crearSecretos, leerDpapiGroq } = require('./secretos');
 const { crearOrquestador } = require('./orquestador');
 const { crearAprendiz } = require('./aprendizaje');
 const { crearActualizador } = require('./actualizador');
-const { posicionPastilla, ladoMasCercano, cursorSobrePastilla } = require('./posicionPastilla');
+const { posicionPastilla, rectTarjeta, ladoMasCercano, cursorSobrePastilla } = require('./posicionPastilla');
 const groq = require('./groq');
 
 const AJUSTES_POR_DEFECTO = {
@@ -63,16 +63,21 @@ function calcularPosicion(almacen) {
   return posicionPastilla(guardada, screen.getAllDisplays(), screen.getPrimaryDisplay(), TAM_PASTILLA);
 }
 
+// Lado actual de la pastilla (la tarjeta de Copiar se pone según el lado).
+let ladoActual = 'abajo';
+
 // Pone la ventana en su lado y le avisa a la pastilla para que se gire.
 function ubicarPastilla(almacen) {
   if (!pastilla || pastilla.isDestroyed()) return;
   const p = calcularPosicion(almacen);
+  ladoActual = p.lado;
   pastilla.setBounds({ x: p.x, y: p.y, width: p.width, height: p.height });
   pastilla.webContents.send('pastilla:lado', p.lado);
 }
 
 function crearPastilla(almacen) {
   const p = calcularPosicion(almacen);
+  ladoActual = p.lado;
   pastilla = new BrowserWindow({
     width: p.width,
     height: p.height,
@@ -106,6 +111,41 @@ function crearPastilla(almacen) {
   }
   pastilla.webContents.once('did-finish-load', () => prepararMic(almacen));
 }
+
+// Tarjeta con el dictado y un botón Copiar, para cuando no había un campo de
+// texto donde pegarlo. Se crea la primera vez que hace falta.
+const TAM_TARJETA = { ancho: 420, alto: 168 };
+let tarjeta = null;
+let textoTarjeta = '';
+function mostrarCopiar(texto) {
+  if (!pastilla || pastilla.isDestroyed()) return;
+  textoTarjeta = texto;
+  const ventana = pastilla.getBounds();
+  const area = screen.getDisplayMatching(ventana).workArea;
+  const r = rectTarjeta(ladoActual, ventana, area, TAM_TARJETA);
+  const enviar = () => { tarjeta.setBounds(r); tarjeta.showInactive(); tarjeta.webContents.send('copiar:mostrar', texto); };
+  if (tarjeta && !tarjeta.isDestroyed()) { enviar(); return; }
+  tarjeta = new BrowserWindow({
+    ...r,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: { preload: path.join(__dirname, '..', 'preload', 'copiar.js'), contextIsolation: true, sandbox: true },
+  });
+  tarjeta.setAlwaysOnTop(true, 'screen-saver');
+  tarjeta.loadFile(path.join(__dirname, '..', 'renderer', 'copiar', 'index.html'));
+  tarjeta.webContents.once('did-finish-load', enviar);
+}
+function cerrarTarjeta() {
+  if (tarjeta && !tarjeta.isDestroyed()) tarjeta.hide();
+}
+ipcMain.on('copiar:copiar', () => clipboard.writeText(textoTarjeta));
+ipcMain.on('copiar:cerrar', cerrarTarjeta);
 
 // Deja el micrófono abierto y listo para que el dictado arranque al instante.
 function prepararMic(almacen) {
@@ -248,7 +288,7 @@ function cablearRatonPastilla(almacen, botonPastilla) {
   });
   require('uiohook-napi').uIOhook.on('mouseup', (e) => { if (e.button === 1 && arrastre) terminar(); });
   // Al soltar, la pastilla salta al borde más cercano al cursor (abajo,
-  // arriba, izquierda o derecha) de la pantalla donde se soltó.
+  // izquierda o derecha) de la pantalla donde se soltó.
   function terminar() {
     clearInterval(arrastre.timer);
     arrastre = null;
@@ -340,6 +380,7 @@ async function arrancar() {
     pegador,
     pastilla: { enviar: (canal, ...args) => pastilla && !pastilla.isDestroyed() && pastilla.webContents.send(canal, ...args) },
     groq,
+    mostrarCopiar,
   });
   orquestador.on('estado', (estado, texto) => {
     pastilla.webContents.send('estado', estado, texto);
@@ -356,7 +397,7 @@ async function arrancar() {
 
   ipcMain.on('grabar:audio', (_e, buf, duracionSeg, nivelMax) => orquestador.recibirAudio(Buffer.from(buf), duracionSeg, nivelMax));
   ipcMain.on('grabar:error', (_e, tipo) => orquestador.errorGrabacion(tipo));
-  ipcMain.on('grabar:iniciada', () => orquestador.grabacionIniciada());
+  ipcMain.on('grabar:iniciada', () => { cerrarTarjeta(); orquestador.grabacionIniciada(); });
   ipcMain.on('grabar:deshacer', (_e, buf, duracionSeg, nivelMax) => orquestador.deshacerCancelacion(Buffer.from(buf), duracionSeg, nivelMax));
   // Botones ✓ y ✕ de la pastilla: además, los atajos vuelven a reposo
   // (por si estaban en manos libres).

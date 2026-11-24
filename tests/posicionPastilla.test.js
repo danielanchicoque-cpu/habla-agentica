@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { posicionPastilla, ladoMasCercano, cursorSobrePastilla } from '../src/main/posicionPastilla.js';
+import { posicionPastilla, rectTarjeta, ladoMasCercano, cursorSobrePastilla } from '../src/main/posicionPastilla.js';
 
 const tam = { ancho: 300, alto: 64 };
 
@@ -31,8 +31,8 @@ describe('posicionPastilla', () => {
     expect(posicionPastilla({ x: 195, y: 1229 }, [principal], principal, tam)).toMatchObject({ lado: 'abajo', x: 810, y: 936 });
   });
 
-  it('arriba va centrada arriba, horizontal', () => {
-    expect(posicionPastilla({ lado: 'arriba', pantalla: 1 }, [principal], principal, tam)).toEqual({ lado: 'arriba', pantalla: 1, x: 810, y: 16, width: 300, height: 64 });
+  it('ya no hay lugar arriba: una pastilla guardada arriba vuelve abajo', () => {
+    expect(posicionPastilla({ lado: 'arriba', pantalla: 1 }, [principal], principal, tam)).toMatchObject({ lado: 'abajo', y: 936 });
   });
 
   it('a los lados va centrada y vertical (la ventana se gira)', () => {
@@ -53,12 +53,25 @@ describe('posicionPastilla', () => {
   });
 });
 
+describe('rectTarjeta', () => {
+  const r = { x: 0, y: 0, width: 1920, height: 1040 };
+  const t = { ancho: 420, alto: 168 };
+  it('abajo va encima de la pastilla, centrada', () => {
+    expect(rectTarjeta('abajo', { x: 810, y: 936, width: 300, height: 64 }, r, t)).toEqual({ x: 750, y: 776, width: 420, height: 168 });
+  });
+  it('a los lados va junto a la pastilla, hacia adentro', () => {
+    expect(rectTarjeta('izquierda', { x: 16, y: 370, width: 64, height: 300 }, r, t)).toEqual({ x: 86, y: 436, width: 420, height: 168 });
+    expect(rectTarjeta('derecha', { x: 1840, y: 370, width: 64, height: 300 }, r, t)).toEqual({ x: 1414, y: 436, width: 420, height: 168 });
+  });
+});
+
 describe('ladoMasCercano', () => {
   const r = { x: 0, y: 0, width: 1920, height: 1040 };
-  it('elige el borde más cercano al cursor', () => {
+  it('en la franja izquierda o derecha va a ese lado; si no, abajo', () => {
     expect(ladoMasCercano({ x: 900, y: 1000 }, r)).toBe('abajo');
-    expect(ladoMasCercano({ x: 900, y: 30 }, r)).toBe('arriba');
+    expect(ladoMasCercano({ x: 900, y: 30 }, r)).toBe('abajo'); // no hay lugar arriba
     expect(ladoMasCercano({ x: 40, y: 500 }, r)).toBe('izquierda');
+    expect(ladoMasCercano({ x: 60, y: 30 }, r)).toBe('izquierda');
     expect(ladoMasCercano({ x: 1880, y: 500 }, r)).toBe('derecha');
   });
   it('funciona en una segunda pantalla', () => {

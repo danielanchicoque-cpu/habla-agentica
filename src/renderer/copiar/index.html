@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <link rel="stylesheet" href="copiar.css">
+</head>
+<body>
+  <div id="tarjeta">
+    <div class="cabecera">
+      <svg class="logo" viewBox="0 0 20 12" aria-hidden="true">
+        <rect x="1" y="4.5" width="2" height="3" rx="1"/><rect x="5" y="2.5" width="2" height="7" rx="1"/>
+        <rect x="9" y="0.5" width="2" height="11" rx="1"/><rect x="13" y="2.5" width="2" height="7" rx="1"/>
+        <rect x="17" y="4.5" width="2" height="3" rx="1"/>
+      </svg>
+      <span class="pista">No había un campo de texto: cópialo y pégalo donde quieras</span>
+      <button id="cerrar" class="cerrar" title="Cerrar" aria-label="Cerrar">
+        <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>
+      </button>
+    </div>
+    <p id="texto"></p>
+    <div class="pie">
+      <button id="copiar" class="copiar">Copiar</button>
+    </div>
+  </div>
+  <script src="copiar.js"></script>
+</body>
+</html>

@@ -85,7 +85,7 @@ function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutAr
 
   return {
     // La primera petición compila el C# y tarda más; precalentar al arrancar.
-    calentar: () => pedir('proceso').catch(() => {}),
+    calentar: () => pedir('proceso').then(() => pedir('editable', {}, 10000)).catch(() => {}),
     procesoActivo: () => pedir('proceso').then((v) => v || '').catch(() => ''),
     // Silencia las demás apps (no la propia).
     silenciar: () => pedir('silenciar', { excluir: procesoPropio })
@@ -100,6 +100,8 @@ function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutAr
     },
     // Texto del campo activo (UI Automation) o null. La primera vez carga las
     // librerías y tarda más.
+    // 'si' | 'no' | 'desconocido': ¿hay un campo de texto con el foco para pegar?
+    campoEditable: () => pedir('editable', {}, 2000).then((v) => (v === 'si' || v === 'no' ? v : 'desconocido')).catch(() => 'desconocido'),
     textoEnfocado: () => pedir('texto', {}, 5000).then((v) => (typeof v === 'string' && v ? v : null)).catch(() => null),
     // ¿Quedaron apps silenciadas? (para devolverles el sonido si algo falló)
     haySilenciados: () => silenciados.length > 0,

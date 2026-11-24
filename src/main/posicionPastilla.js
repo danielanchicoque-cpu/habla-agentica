@@ -1,12 +1,12 @@
-// Dónde va la ventana de la pastilla. La pastilla solo tiene cuatro lugares
-// fijos, centrada en un borde: abajo, arriba, izquierda o derecha. En los
+// Dónde va la ventana de la pastilla. La pastilla solo tiene tres lugares
+// fijos, centrada en un borde: abajo, a la izquierda o a la derecha. En los
 // lados va vertical. Se guarda el lado y la pantalla (no coordenadas), así
 // que siempre queda dentro de una pantalla que existe: si esa pantalla ya no
 // está o cambió de tamaño, se recalcula sobre la principal.
-const LADOS = ['abajo', 'arriba', 'izquierda', 'derecha'];
+const LADOS = ['abajo', 'izquierda', 'derecha'];
 const LADO_POR_DEFECTO = 'abajo';
 const MARGEN_INFERIOR = 40; // abajo, como siempre estuvo
-const MARGEN_BORDE = 16; // arriba y a los lados
+const MARGEN_BORDE = 16; // a los lados
 
 function ladoValido(lado) {
   return LADOS.includes(lado) ? lado : LADO_POR_DEFECTO;
@@ -27,7 +27,6 @@ function rectEnLado(lado, r, tam) {
   const centroY = Math.round(r.y + (r.height - alto) / 2);
   const pos = {
     abajo: { x: centroX, y: r.y + r.height - alto - MARGEN_INFERIOR },
-    arriba: { x: centroX, y: r.y + MARGEN_BORDE },
     izquierda: { x: r.x + MARGEN_BORDE, y: centroY },
     derecha: { x: r.x + r.width - ancho - MARGEN_BORDE, y: centroY },
   }[l];
@@ -42,16 +41,34 @@ function posicionPastilla(guardada, pantallas, principal, tam) {
   return { lado, pantalla: pantalla.id, ...rectEnLado(lado, pantalla.workArea, tam) };
 }
 
-// Al soltar la pastilla tras arrastrarla: el borde más cercano al cursor,
-// en la pantalla donde está el cursor.
+// Al soltar la pastilla tras arrastrarla: si el cursor quedó en la franja
+// izquierda o derecha de su pantalla, va a ese lado; si no, abajo.
+const FRANJA_LATERAL = 0.2;
 function ladoMasCercano(cursor, r) {
-  const distancias = {
-    abajo: r.y + r.height - cursor.y,
-    arriba: cursor.y - r.y,
-    izquierda: cursor.x - r.x,
-    derecha: r.x + r.width - cursor.x,
-  };
-  return LADOS.reduce((mejor, l) => (distancias[l] < distancias[mejor] ? l : mejor), LADO_POR_DEFECTO);
+  const relX = (cursor.x - r.x) / r.width;
+  if (relX < FRANJA_LATERAL) return 'izquierda';
+  if (relX > 1 - FRANJA_LATERAL) return 'derecha';
+  return 'abajo';
+}
+
+// Dónde va la tarjeta de "Copiar": junto a la pastilla, hacia el centro de
+// la pantalla (encima si está abajo, al lado si está en un costado), y
+// siempre dentro del área de trabajo.
+const SEPARACION_TARJETA = 6;
+function rectTarjeta(lado, ventana, r, { ancho, alto }) {
+  const l = ladoValido(lado);
+  let x;
+  let y;
+  if (l === 'izquierda' || l === 'derecha') {
+    x = l === 'izquierda' ? ventana.x + ventana.width + SEPARACION_TARJETA : ventana.x - ancho - SEPARACION_TARJETA;
+    y = Math.round(ventana.y + (ventana.height - alto) / 2);
+  } else {
+    x = Math.round(ventana.x + (ventana.width - ancho) / 2);
+    y = ventana.y - alto + 8; // la pastilla está pegada al fondo de su ventana
+  }
+  x = Math.min(Math.max(x, r.x), r.x + r.width - ancho);
+  y = Math.min(Math.max(y, r.y), r.y + r.height - alto);
+  return { x, y, width: ancho, height: alto };
 }
 
 // ¿El cursor (coordenadas de pantalla) está sobre la pastilla? `rect` es la
@@ -65,4 +82,4 @@ function cursorSobrePastilla(cursor, ventana, rect) {
     && cursor.y >= y - MARGEN_PUNTERO && cursor.y <= y + rect.height + MARGEN_PUNTERO;
 }
 
-module.exports = { posicionPastilla, rectEnLado, ladoMasCercano, cursorSobrePastilla, tamVentana, LADOS };
+module.exports = { posicionPastilla, rectEnLado, rectTarjeta, ladoMasCercano, cursorSobrePastilla, tamVentana, LADOS };

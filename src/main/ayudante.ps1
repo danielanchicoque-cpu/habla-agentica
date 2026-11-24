@@ -5,6 +5,7 @@
 #   {"id":3,"cmd":"restaurar","pids":[123]} -> quita el silencio a esos PID (y a los que recuerde)
 #   {"id":4,"cmd":"teclas","codigos":[54,3613]} -> cuáles de esas teclas están presionadas
 #   {"id":5,"cmd":"texto"}     -> texto del campo con el foco (null si no se puede leer)
+#   {"id":6,"cmd":"editable"}  -> 'si' | 'no' | 'desconocido': ¿hay un campo de texto con el foco?
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -168,12 +169,38 @@ $MAX_TEXTO = 20000
 # Texto del campo que tiene el foco, leído por UI Automation (para que la app
 # vea qué corrigió el usuario y aprenda). Devuelve $null si el campo no lo
 # deja leer o es de contraseña.
-function Leer-TextoEnfocado {
+function Cargar-Uia {
     if (-not $script:uiaCargado) {
         Add-Type -AssemblyName UIAutomationClient
         Add-Type -AssemblyName UIAutomationTypes
         $script:uiaCargado = $true
     }
+}
+
+# ¿Lo que tiene el foco es un campo donde se puede escribir? Solo responde
+# 'no' cuando está claro (escritorio, una lista, un botón…); ante la duda
+# responde 'si' o 'desconocido' y la app pega como siempre.
+function Revisar-Editable {
+    Cargar-Uia
+    $el = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -eq $el) { return 'no' }
+    $tipo = $el.Current.ControlType
+    $tipos = [System.Windows.Automation.ControlType]
+    if ($tipo -eq $tipos::Edit -or $tipo -eq $tipos::Document) { return 'si' }
+    $patron = $null
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$patron)) { return 'si' }
+    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$patron) -and -not $patron.Current.IsReadOnly) { return 'si' }
+    $noTexto = @($tipos::List, $tipos::ListItem, $tipos::Button, $tipos::Tree, $tipos::TreeItem, $tipos::MenuItem,
+        $tipos::Menu, $tipos::MenuBar, $tipos::Image, $tipos::Tab, $tipos::TabItem, $tipos::Hyperlink, $tipos::CheckBox,
+        $tipos::RadioButton, $tipos::ToolBar, $tipos::StatusBar, $tipos::TitleBar, $tipos::DataItem)
+    if ($noTexto -contains $tipo) { return 'no' }
+    # Escritorio y barra de tareas.
+    if (@('Progman', 'WorkerW', 'SHELLDLL_DefView', 'SysListView32', 'Shell_TrayWnd') -contains $el.Current.ClassName) { return 'no' }
+    return 'desconocido'
+}
+
+function Leer-TextoEnfocado {
+    Cargar-Uia
     $el = [System.Windows.Automation.AutomationElement]::FocusedElement
     if ($null -eq $el -or $el.Current.IsPassword) { return $null }
     $texto = $null
@@ -219,6 +246,9 @@ while ($true) {
             }
             'texto' {
                 $valor = Leer-TextoEnfocado
+            }
+            'editable' {
+                $valor = Revisar-Editable
             }
             default { throw "Comando desconocido: $($peticion.cmd)" }
         }

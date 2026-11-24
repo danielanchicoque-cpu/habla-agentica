@@ -8,6 +8,8 @@
 
 **Silenciar ya no apaga la app.** Al grabar se silencian las demás apps una por una (como el mezclador de volumen de Windows), no la salida completa, así que los tonos de empezar, terminar y cancelar siempre se oyen y suenan al instante. Si una app ya estaba silenciada, se respeta. Si algo falla y queda una app silenciada sin grabación en curso, se le devuelve el sonido sola a los dos segundos; también al cerrar la app.
 
+**Panel renovado.** Nueva tipografía (Geist, incluida en la app para que funcione sin internet), íconos de línea en lugar de símbolos de texto, colores más sobrios y una tarjeta en Inicio que muestra los atajos de dictar y de comando como teclas. El saludo cambia según la hora. La pastilla y la tarjeta de Copiar usan la misma letra.
+
 **Arreglos.**
 - Los botones ✕ y ✓ de la pastilla responden al clic aunque Windows no le entregue el clic a la ventana (se reconocen también desde el gancho global del mouse).
 

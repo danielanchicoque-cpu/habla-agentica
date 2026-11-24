@@ -1,9 +1,15 @@
+@font-face {
+  font-family: 'Geist';
+  src: url('../../../assets/fuentes/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+}
+
 html, body {
   margin: 0;
   height: 100%;
   background: transparent;
   overflow: hidden;
-  font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-family: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   user-select: none;
 }
 
@@ -53,7 +59,7 @@ html, body {
 .pie { display: flex; justify-content: flex-end; }
 .copiar {
   min-width: 72px; padding: 7px 16px; border: 0; border-radius: 12px; cursor: pointer;
-  background: #fff; color: #0A0A0C; font: 600 13px 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  background: #fff; color: #0A0A0C; font: 600 13px 'Geist', 'Segoe UI', sans-serif;
   transition: background-color 120ms, transform 80ms;
 }
 .copiar:hover { background: #E9E5F5; }

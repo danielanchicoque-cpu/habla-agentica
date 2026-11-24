@@ -9,25 +9,33 @@
 <body>
   <aside class="lateral">
     <div class="marca">
-      <img src="../../../assets/icono.png" alt="" width="32" height="32">
+      <svg class="logo-marca" viewBox="0 0 20 12" aria-hidden="true">
+        <rect x="1" y="4.5" width="2" height="3" rx="1"/><rect x="5" y="2.5" width="2" height="7" rx="1"/>
+        <rect x="9" y="0.5" width="2" height="11" rx="1"/><rect x="13" y="2.5" width="2" height="7" rx="1"/>
+        <rect x="17" y="4.5" width="2" height="3" rx="1"/>
+      </svg>
       <div>
         <strong>Habla Agéntica</strong>
         <span id="estado-key" class="chip-estado">…</span>
       </div>
     </div>
     <nav>
-      <button data-seccion="inicio"><span aria-hidden="true">⌂</span>Inicio</button>
-      <button data-seccion="prompts"><span aria-hidden="true">✦</span>Estilos y comandos</button>
-      <button data-seccion="diccionario"><span aria-hidden="true">Aa</span>Diccionario</button>
-      <button data-seccion="historial"><span aria-hidden="true">↺</span>Historial</button>
-      <button data-seccion="estadisticas"><span aria-hidden="true">▤</span>Estadísticas</button>
-      <button data-seccion="ajustes"><span aria-hidden="true">⚙</span>Ajustes</button>
+      <button data-seccion="inicio"><i data-icono="layout-dashboard"></i>Inicio</button>
+      <button data-seccion="prompts"><i data-icono="sparkles"></i>Estilos y comandos</button>
+      <button data-seccion="diccionario"><i data-icono="book-2"></i>Diccionario</button>
+      <button data-seccion="historial"><i data-icono="history"></i>Historial</button>
+      <button data-seccion="estadisticas"><i data-icono="chart-dots"></i>Estadísticas</button>
+      <button data-seccion="ajustes"><i data-icono="adjustments-horizontal"></i>Ajustes</button>
     </nav>
     <div id="banner-actualizacion" class="banner-actualizacion" hidden></div>
-    <p class="ayuda-atajo">Mantén <kbd id="atajo-lateral">…</kbd> y habla. Doble toque para manos libres.</p>
+    <div class="atajo-lateral">
+      <span class="atajo-titulo">Para dictar</span>
+      <span id="atajo-lateral" class="teclas"></span>
+    </div>
   </aside>
   <main id="contenido" tabindex="-1"></main>
   <div id="toast" role="status" aria-live="polite"></div>
+  <script src="iconos.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

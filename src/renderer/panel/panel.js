@@ -708,6 +708,17 @@ async function verAjustes() {
       filaAtajo('Modo comando (sobre texto seleccionado)', 'atajoComando'),
       el('div', { class: 'interruptor' }, el('div', {}, 'Cancelar grabación'), el('kbd', {}, 'Esc'))),
     el('div', { class: 'tarjeta' },
+      el('h2', {}, 'Pastilla'),
+      el('p', { class: 'sub', style: 'margin:0 0 12px' }, 'Dónde se queda fija en la pantalla. En los costados se pone vertical. También puedes arrastrarla y soltarla cerca de un borde.'),
+      (() => {
+        const s = el('select', { onchange: (e) => guardar({ ladoPastilla: e.target.value }) },
+          el('option', { value: 'abajo' }, 'Abajo, al centro'),
+          el('option', { value: 'izquierda' }, 'A la izquierda (vertical)'),
+          el('option', { value: 'derecha' }, 'A la derecha (vertical)'));
+        s.value = (ajustes.posicionPastilla && ajustes.posicionPastilla.lado) || 'abajo';
+        return el('label', { class: 'campo', style: 'margin:0' }, el('span', {}, 'Lugar'), s);
+      })()),
+    el('div', { class: 'tarjeta' },
       el('h2', {}, 'Comportamiento'),
       interruptor('Silenciar el audio mientras dictas', 'Pausa la música o videos para que no se cuelen.', ajustes.silenciarAudio, (v) => guardar({ silenciarAudio: v })),
       interruptor('Micrófono siempre listo', 'El dictado empieza al instante. El micrófono queda abierto (Windows muestra su ícono), pero solo se graba mientras usas el atajo. Si usas audífonos Bluetooth, apágalo: con el micrófono abierto suenan peor.', ajustes.micListo !== false, (v) => guardar({ micListo: v })),

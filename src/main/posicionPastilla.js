@@ -82,4 +82,21 @@ function cursorSobrePastilla(cursor, ventana, rect) {
     && cursor.y >= y - MARGEN_PUNTERO && cursor.y <= y + rect.height + MARGEN_PUNTERO;
 }
 
-module.exports = { posicionPastilla, rectEnLado, rectTarjeta, ladoMasCercano, cursorSobrePastilla, tamVentana, LADOS };
+// ¿Qué botón de la pastilla (✕ o ✓) está bajo el cursor? `botones` son las
+// cajas de cada botón dentro de la ventana (ancho 0 si no se ven). Sirve para
+// reconocer el clic desde el gancho global del mouse: Windows no siempre le
+// entrega el clic a una ventana transparente que deja pasar los clics.
+const MARGEN_BOTON = 2;
+function botonBajoCursor(cursor, ventana, botones) {
+  if (!botones) return null;
+  for (const [accion, b] of Object.entries(botones)) {
+    if (!b || !(b.width > 0) || !(b.height > 0)) continue;
+    const x = ventana.x + b.x;
+    const y = ventana.y + b.y;
+    if (cursor.x >= x - MARGEN_BOTON && cursor.x <= x + b.width + MARGEN_BOTON
+      && cursor.y >= y - MARGEN_BOTON && cursor.y <= y + b.height + MARGEN_BOTON) return accion;
+  }
+  return null;
+}
+
+module.exports = { botonBajoCursor, posicionPastilla, rectEnLado, rectTarjeta, ladoMasCercano, cursorSobrePastilla, tamVentana, LADOS };

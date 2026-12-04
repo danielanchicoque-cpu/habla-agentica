@@ -6,7 +6,7 @@ const { importarWispr, rutaWisprPorDefecto } = require('./importadorWispr');
 const { buscarHistorial, mezclarImportacion, calcularStats, calcularInsights } = require('./logicaPanel');
 
 function registrar(ctx) {
-  const { motorLocal, aplicarMotor, actualizador, versionApp, almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, pastilla, prepararMic, aprendiz, AJUSTES_POR_DEFECTO } = ctx;
+  const { motorLocal, aplicarMotor, actualizador, versionApp, almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, pastilla, prepararMic, aprendiz, AJUSTES_POR_DEFECTO, ubicarPastilla } = ctx;
   const h = (canal, fn) => ipcMain.handle(canal, (_e, ...args) => fn(...args));
   const ajustes = () => ({ ...AJUSTES_POR_DEFECTO, ...almacen.leer('ajustes', {}) });
 
@@ -15,9 +15,12 @@ function registrar(ctx) {
     return resto;
   });
   h('ajustes:guardar', (parcial) => {
-    const { keyCifrada, ...limpio } = parcial || {};
+    const { keyCifrada, ladoPastilla, ...limpio } = parcial || {};
     const nuevo = { ...almacen.leer('ajustes', {}), ...limpio };
+    // Lugar fijo de la pastilla elegido en Ajustes: se conserva la pantalla.
+    if (ladoPastilla) nuevo.posicionPastilla = { ...(nuevo.posicionPastilla || {}), lado: ladoPastilla };
     almacen.escribir('ajustes', nuevo);
+    if (ladoPastilla && ubicarPastilla) ubicarPastilla();
     if ('atajoDictado' in limpio || 'atajoComando' in limpio) reconstruirAtajos();
     if (('micId' in limpio || 'micListo' in limpio) && prepararMic) prepararMic();
     if ('motorVoz' in limpio && aplicarMotor) aplicarMotor();

@@ -78,3 +78,24 @@ describe('ladoMasCercano', () => {
     expect(ladoMasCercano({ x: 1950, y: 500 }, { x: 1920, y: 0, width: 1280, height: 1000 })).toBe('izquierda');
   });
 });
+
+describe('botonBajoCursor', () => {
+  const { botonBajoCursor } = require('../src/main/posicionPastilla');
+  const ventana = { x: 1000, y: 500, width: 300, height: 64 };
+  const botones = { cancelar: { x: 92, y: 30, width: 20, height: 20 }, detener: { x: 188, y: 30, width: 20, height: 20 } };
+
+  it('reconoce el botón bajo el cursor en coordenadas de pantalla', () => {
+    expect(botonBajoCursor({ x: 1100, y: 540 }, ventana, botones)).toBe('cancelar');
+    expect(botonBajoCursor({ x: 1198, y: 540 }, ventana, botones)).toBe('detener');
+  });
+  it('da un pequeño margen alrededor del botón', () => {
+    expect(botonBajoCursor({ x: 1090, y: 528 }, ventana, botones)).toBe('cancelar');
+  });
+  it('no devuelve nada fuera de los botones', () => {
+    expect(botonBajoCursor({ x: 1150, y: 540 }, ventana, botones)).toBe(null);
+  });
+  it('ignora botones ocultos (ancho 0) y la falta de datos', () => {
+    expect(botonBajoCursor({ x: 1000, y: 500 }, ventana, { cancelar: { x: 0, y: 0, width: 0, height: 0 } })).toBe(null);
+    expect(botonBajoCursor({ x: 1000, y: 500 }, ventana, undefined)).toBe(null);
+  });
+});

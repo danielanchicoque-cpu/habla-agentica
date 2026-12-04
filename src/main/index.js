@@ -17,7 +17,7 @@ const { crearOrquestador } = require('./orquestador');
 const { crearAprendiz } = require('./aprendizaje');
 const { crearActualizador } = require('./actualizador');
 const { crearMotorLocal } = require('./motorLocal');
-const { posicionPastilla, rectTarjeta, ladoMasCercano, cursorSobrePastilla } = require('./posicionPastilla');
+const { posicionPastilla, rectTarjeta, ladoMasCercano, cursorSobrePastilla, botonBajoCursor: botonEnCursor } = require('./posicionPastilla');
 const groq = require('./groq');
 
 const AJUSTES_POR_DEFECTO = {
@@ -240,14 +240,8 @@ function cablearRatonPastilla(almacen, botonPastilla) {
   // (llega tarde el cambio, o se va a la ventana de abajo); así el botón
   // responde igual. Cuenta solo si se presionó y se soltó sobre el mismo botón.
   const botonBajoCursor = () => {
-    if (!rect || !rect.botones || !pastilla || pastilla.isDestroyed()) return null;
-    const c = screen.getCursorScreenPoint();
-    const v = pastilla.getBounds();
-    for (const [accion, b] of Object.entries(rect.botones)) {
-      if (b && b.width > 0 && c.x >= v.x + b.x - 2 && c.x <= v.x + b.x + b.width + 2
-        && c.y >= v.y + b.y - 2 && c.y <= v.y + b.y + b.height + 2) return accion;
-    }
-    return null;
+    if (!rect || !pastilla || pastilla.isDestroyed()) return null;
+    return botonEnCursor(screen.getCursorScreenPoint(), pastilla.getBounds(), rect.botones);
   };
   let botonPresionado = null;
   const { uIOhook } = require('uiohook-napi');
@@ -525,7 +519,7 @@ async function arrancar() {
   }
 
   try {
-    require('./ipc').registrar({ motorLocal, aplicarMotor, actualizador, versionApp: app.getVersion(), almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, abrirPanel, pastilla: () => pastilla, prepararMic: () => prepararMic(almacen), aprendiz, AJUSTES_POR_DEFECTO });
+    require('./ipc').registrar({ motorLocal, aplicarMotor, actualizador, versionApp: app.getVersion(), almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, abrirPanel, pastilla: () => pastilla, prepararMic: () => prepararMic(almacen), aprendiz, AJUSTES_POR_DEFECTO, ubicarPastilla: () => ubicarPastilla(almacen) });
   } catch (e) {
     if (e.code !== 'MODULE_NOT_FOUND') throw e;
   }

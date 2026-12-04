@@ -26,7 +26,7 @@ beforeEach(() => {
     palabras: [{ id: 'p', frase: 'Avalom', reemplazo: null }],
     snippets: [{ id: 's', frase: 'Claude Peligroso', texto: 'claude --dangerously-skip-permissions ' }],
   });
-  almacen.escribir('ajustes', { silenciarAudio: true, sonidos: true, micId: 'mic1', modeloVoz: 'whisper-large-v3-turbo', modeloPulido: 'openai/gpt-oss-120b' });
+  almacen.escribir('ajustes', { silenciarAudio: true, sonidos: true, micId: 'mic1', modeloVoz: 'whisper-large-v3-turbo', modeloPulido: 'openai/gpt-oss-120b', espacioFinal: false });
   pegados = [];
   llamadasPulir = [];
   llamadasTranscribir = 0;

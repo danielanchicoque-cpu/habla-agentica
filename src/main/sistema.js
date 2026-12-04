@@ -87,6 +87,10 @@ function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutAr
     // La primera petición compila el C# y tarda más; precalentar al arrancar.
     calentar: () => pedir('proceso').then(() => pedir('editable', {}, 10000)).catch(() => {}),
     procesoActivo: () => pedir('proceso').then((v) => v || '').catch(() => ''),
+    // Identificador de la ventana activa ('' si no se pudo) y volver a
+    // activarla antes de pegar.
+    ventanaActiva: () => pedir('ventana').then((v) => (v && v !== '0' ? String(v) : '')).catch(() => ''),
+    activarVentana: (ventana) => (ventana ? pedir('activar', { ventana }, 1500).then((v) => v === true).catch(() => false) : Promise.resolve(false)),
     // Silencia las demás apps (no la propia).
     silenciar: () => pedir('silenciar', { excluir: procesoPropio })
       .then((pids) => { if (Array.isArray(pids)) silenciados = [...new Set([...silenciados, ...pids])]; })

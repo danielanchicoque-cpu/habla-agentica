@@ -28,11 +28,13 @@ function crearPegador({ portapapeles, teclado, modificadoresPresionados, esperar
   const pegar = (texto, opciones) => enExclusiva(() => pegarAhora(texto, opciones));
   const copiarSeleccion = () => enExclusiva(copiarAhora);
 
-  async function pegarAhora(texto, { alPegar } = {}) {
+  // `terminal`: en las terminales se pega con Ctrl+Shift+V (en varias,
+  // Ctrl+V no pega o manda un carácter de control).
+  async function pegarAhora(texto, { alPegar, terminal = false } = {}) {
     await esperarModificadores();
     const respaldo = await portapapeles.respaldar();
     await portapapeles.escribirTexto(texto);
-    teclado.tap(['ctrl', 'v']);
+    teclado.tap(terminal ? ['ctrl', 'shift', 'v'] : ['ctrl', 'v']);
     if (alPegar) alPegar();
     await esperar(RESTAURAR_MS);
     await portapapeles.restaurar(respaldo);
@@ -89,10 +91,12 @@ function portapapelesElectron(clipboard, ClipboardItem) {
 // Teclado real con uiohook-napi.
 function tecladoUiohook() {
   const { uIOhook, UiohookKey } = require('uiohook-napi');
-  const mapa = { ctrl: UiohookKey.Ctrl, v: UiohookKey.V, c: UiohookKey.C };
+  const mapa = { ctrl: UiohookKey.Ctrl, shift: UiohookKey.Shift, v: UiohookKey.V, c: UiohookKey.C };
   return {
-    tap([modificador, tecla]) {
-      uIOhook.keyTap(mapa[tecla], [mapa[modificador]]);
+    // La última tecla se toca con las anteriores (modificadores) presionadas.
+    tap(teclas) {
+      const tecla = teclas[teclas.length - 1];
+      uIOhook.keyTap(mapa[tecla], teclas.slice(0, -1).map((m) => mapa[m]));
     },
   };
 }

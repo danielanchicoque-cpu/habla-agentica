@@ -16,6 +16,10 @@ Dictado por voz para Windows. Hablas, la app limpia lo que dijiste (quita muleti
 - **Comandos de voz.** Sobre un texto seleccionado: hacerlo más formal, resumirlo, organizar las ideas o traducirlo al inglés.
 - **Importar desde Wispr Flow.** Si ya usabas Wispr Flow, trae tu diccionario, tus snippets y tu historial. Solo lee tus datos locales y no modifica nada de Wispr.
 - **Estadísticas.** Cuánto has dictado y cuánto tiempo te ahorra.
+- **Dictar traduciendo.** Un atajo opcional: hablas en español y se pega en inglés (u otro idioma que elijas).
+- **Asistente por voz.** Otro atajo opcional: le pides algo a la IA ("escribe un correo para…") y su respuesta se pega donde estás escribiendo. Puede mirar una captura de tu pantalla si lo activas.
+- **El texto va donde empezaste.** Si cambias de ventana mientras se procesa, vuelve a la ventana original antes de pegar. En terminales pega con Ctrl+Shift+V.
+- **No pierde tu audio.** Si la app se cierra a mitad de un dictado, al abrirla lo recupera en el Historial.
 - **Modo local, sin internet.** Transcribe en tu propio computador con Whisper (whisper.cpp): el audio no sale de él. Con una tarjeta NVIDIA tarda menos de medio segundo; sin ella, unos 3 segundos.
 - **Se actualiza sola.** Busca versiones nuevas, las descarga en segundo plano y te avisa para reiniciar.
 
@@ -62,12 +66,15 @@ Para usarlo, entra a **Ajustes → Modo local** e instala un paquete (la app te 
 | --- | --- | --- |
 | Rápido (tarjeta NVIDIA) | 1,2 GB | Menos de medio segundo (medido en una RTX 4050) |
 | Ligero (cualquier computador) | 198 MB | Unos 3 segundos (medido en un i7 de 13.ª generación) |
+| Parakeet (cualquier computador, recomendado sin NVIDIA) | 496 MB | Menos de un segundo (medido en un i7 de 13.ª generación) |
 
 Notas:
 
 - La primera vez que arranca el motor tarda unos segundos en cargar el modelo (más si el disco está frío); la app lo deja listo en segundo plano y lo libera tras 30 minutos sin dictar.
 - Los archivos se bajan de GitHub (whisper.cpp 1.9.2) y de Hugging Face (modelos de Whisper), y la app **verifica su huella SHA-256 antes de usarlos**: si no coincide, no se ejecutan. Se guardan en la carpeta de datos de la app y se quitan con **Quitar modo local**.
 - Necesita *Microsoft Visual C++ Redistributable*, que casi todos los Windows ya tienen. Si falta, la app te lo dice.
+- Parakeet es un modelo de NVIDIA que corre con sherpa-onnx (se descarga de GitHub y npm). No usa tu diccionario como pista mientras transcribe, pero sí lo aplica después.
+- **Pulido local:** en **Ajustes → Pulido local** puedes instalar un modelo de IA pequeño (Qwen3 4B con llama.cpp, unos 2,5 GB) para pulir sin internet. Se usa si no tienes key o no hay conexión, o siempre si activas **Pulir siempre en este computador**.
 - El texto sigue puliéndose con la IA de Groq si tienes key (se envía solo el texto, nunca el audio). Si no tienes key, o apagas **Pulir el texto con la IA de Groq**, el texto se pega tal como sale de la transcripción (con tu diccionario aplicado). Los comandos de voz sobre texto seleccionado sí necesitan Groq.
 
 ## Privacidad

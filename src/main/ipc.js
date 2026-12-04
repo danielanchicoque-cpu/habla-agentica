@@ -6,7 +6,7 @@ const { importarWispr, rutaWisprPorDefecto } = require('./importadorWispr');
 const { buscarHistorial, mezclarImportacion, calcularStats, calcularInsights } = require('./logicaPanel');
 
 function registrar(ctx) {
-  const { motorLocal, aplicarMotor, actualizador, versionApp, almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, pastilla, prepararMic, aprendiz, AJUSTES_POR_DEFECTO, ubicarPastilla } = ctx;
+  const { motorLocal, pulidorLocal, aplicarMotor, actualizador, versionApp, almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, pastilla, prepararMic, aprendiz, AJUSTES_POR_DEFECTO, ubicarPastilla } = ctx;
   const h = (canal, fn) => ipcMain.handle(canal, (_e, ...args) => fn(...args));
   const ajustes = () => ({ ...AJUSTES_POR_DEFECTO, ...almacen.leer('ajustes', {}) });
 
@@ -24,6 +24,9 @@ function registrar(ctx) {
     if ('atajoDictado' in limpio || 'atajoComando' in limpio) reconstruirAtajos();
     if (('micId' in limpio || 'micListo' in limpio) && prepararMic) prepararMic();
     if ('motorVoz' in limpio && aplicarMotor) aplicarMotor();
+    if (limpio.pulirLocal === true && pulidorLocal && pulidorLocal.instalado()) pulidorLocal.iniciar().catch(() => {});
+    if (limpio.pulirLocal === false && pulidorLocal) pulidorLocal.detener();
+    if (['atajoTraducir', 'atajoAsistente'].some((k) => k in limpio)) reconstruirAtajos();
     if ('abrirAlIniciar' in limpio && require('electron').app.isPackaged) {
       require('electron').app.setLoginItemSettings({ openAtLogin: !!limpio.abrirAlIniciar });
     }
@@ -114,6 +117,24 @@ function registrar(ctx) {
     const actual = almacen.leer('ajustes', {});
     if (actual.motorVoz && actual.motorVoz !== 'nube') almacen.escribir('ajustes', { ...actual, motorVoz: 'nube' });
     return estadoLocal();
+  });
+
+  // Pulido local (llama.cpp): estado, instalación y desinstalación.
+  const estadoPulido = async () => {
+    if (!hardware) hardware = await detectarHardware();
+    return pulidorLocal ? { ...pulidorLocal.estado(), paquetes: pulidorLocal.paquetes(), hardware } : { instalado: false, paquetes: [] };
+  };
+  h('pulido:estado', estadoPulido);
+  h('pulido:instalar', async (variante) => {
+    pulidorLocal.instalar(variante); // el avance llega por el evento 'pulido:estado'
+    return estadoPulido();
+  });
+  h('pulido:cancelar', () => { pulidorLocal.cancelarInstalacion(); return true; });
+  h('pulido:quitar', async () => {
+    await pulidorLocal.quitar();
+    const actual = almacen.leer('ajustes', {});
+    if (actual.pulirLocal) almacen.escribir('ajustes', { ...actual, pulirLocal: false });
+    return estadoPulido();
   });
 
   h('key:estado', async () => ((await secretos.obtenerKey()) ? 'ok' : 'falta'));

@@ -235,12 +235,13 @@ function tarjetaModoLocal() {
           pintar();
         } }, 'Quitar modo local')));
     } else {
-      const recomendado = e.hardware && e.hardware.nvidia && e.hardware.vramMB >= 4000 ? 'cuda' : 'cpu';
+      // Sin NVIDIA, Parakeet es el más rápido (menos de un segundo en CPU).
+      const recomendado = e.hardware && e.hardware.nvidia && e.hardware.vramMB >= 4000 ? 'cuda' : (e.paquetes.some((p) => p.id === 'parakeet') ? 'parakeet' : 'cpu');
       if (!paqueteElegido) paqueteElegido = recomendado;
       partes.push(
         el('p', { class: 'sub', style: 'margin:0 0 12px' }, e.hardware && e.hardware.nvidia
           ? `Detecté tu tarjeta ${e.hardware.gpu}.`
-          : 'No detecté una tarjeta NVIDIA; el paquete ligero funciona en cualquier computador.'),
+          : 'No detecté una tarjeta NVIDIA; Parakeet es rápido en cualquier computador.'),
         ...e.paquetes.map((p) => el('label', { class: 'opcion-paquete' },
           el('input', { type: 'radio', name: 'paquete-local', value: p.id, checked: p.id === paqueteElegido, onchange: () => { paqueteElegido = p.id; } }),
           el('span', {}, el('strong', {}, `${p.nombre} · ${tamanoLegible(p.megas)}`, p.id === recomendado && el('span', { class: 'etiqueta', style: 'margin-left:8px' }, 'Recomendado')),
@@ -249,7 +250,7 @@ function tarjetaModoLocal() {
           estadoLocal = { ...estadoLocal, ...(await api.instalarLocal(paqueteElegido)) };
           pintar();
         } }, 'Instalar modo local')),
-        el('p', { class: 'sub', style: 'margin:10px 0 0;font-size:12px' }, 'Se descargan de GitHub y Hugging Face y se verifican con una huella antes de usarse. Necesita Microsoft Visual C++ Redistributable (casi todos los Windows ya lo tienen).'));
+        el('p', { class: 'sub', style: 'margin:10px 0 0;font-size:12px' }, 'Se descargan de GitHub, Hugging Face y npm, y se verifican con una huella antes de usarse. Necesita Microsoft Visual C++ Redistributable (casi todos los Windows ya lo tienen).'));
     }
     if (e.error) partes.push(el('p', { style: 'color:var(--error);margin:12px 0 0' }, e.error));
     poner(cuerpo, ...partes);
@@ -258,6 +259,59 @@ function tarjetaModoLocal() {
   alCambiarLocal = (e) => { if (previo) previo(e); pintar(); };
   pintar();
   return el('div', { class: 'tarjeta' }, el('h2', {}, 'Modo local'), cuerpo);
+}
+
+// ---------- pulido local (llama.cpp) ----------
+let estadoPulido = null;
+let alCambiarPulido = null;
+let paquetePulido = null;
+api.alCambiarPulido((e) => {
+  estadoPulido = { ...(estadoPulido || {}), ...e };
+  if (alCambiarPulido) alCambiarPulido(estadoPulido);
+});
+
+function tarjetaPulidoLocal(ajustes, guardar) {
+  const cuerpo = el('div');
+  function pintar() {
+    const e = estadoPulido;
+    if (!e) { poner(cuerpo, el('p', { class: 'sub' }, 'Cargando…')); return; }
+    const partes = [el('p', { class: 'sub', style: 'margin:0 0 12px' }, 'Un modelo de IA pequeño que corre en tu computador para quitar muletillas y armar listas sin internet. Se usa cuando no tienes key de Groq o no hay conexión, o siempre si lo eliges abajo. Es más lento y algo menos preciso que Groq.')];
+    if (e.instalando) {
+      const etapas = { motor: 'Descargando el motor', modelo: 'Descargando el modelo de IA', extrayendo: 'Preparando los archivos' };
+      const pct = Math.round((e.progreso || 0) * 100);
+      partes.push(
+        el('p', { class: 'sub', style: 'margin:0 0 8px' }, `${etapas[e.etapa] || 'Instalando'}… ${pct}%`),
+        el('div', { class: 'barra-progreso' }, el('i', { style: `width:${pct}%` })),
+        el('div', { class: 'fila', style: 'margin-top:12px' }, el('button', { class: 'btn chico', onclick: () => api.cancelarPulido() }, 'Cancelar')));
+    } else if (e.instalado) {
+      partes.push(
+        el('p', { class: 'sub', style: 'margin:0 0 12px' }, `Instalado: ${e.modelo} · ${e.nombre}. ${e.listo ? 'Cargado y listo.' : 'Se carga cuando lo usas (la primera vez tarda unos segundos).'}`),
+        interruptor('Pulir siempre en este computador', 'El texto no sale de tu computador ni siquiera para pulirlo. Los comandos, traducir y el asistente también lo usan.', ajustes.pulirLocal === true, (v) => guardar({ pulirLocal: v })),
+        el('div', { class: 'fila', style: 'margin-top:12px' }, el('button', { class: 'btn chico peligro', onclick: async () => {
+          if (!window.confirm('¿Quitar el pulido local? Se borran el motor y el modelo (puedes volver a instalarlos).')) return;
+          estadoPulido = { ...estadoPulido, ...(await api.quitarPulido()) };
+          pintar();
+        } }, 'Quitar pulido local')));
+    } else {
+      const recomendado = e.hardware && e.hardware.nvidia ? 'vulkan' : 'cpu';
+      if (!paquetePulido) paquetePulido = recomendado;
+      partes.push(
+        ...e.paquetes.map((p) => el('label', { class: 'opcion-paquete' },
+          el('input', { type: 'radio', name: 'paquete-pulido', value: p.id, checked: p.id === paquetePulido, onchange: () => { paquetePulido = p.id; } }),
+          el('span', {}, el('strong', {}, `${p.nombre} · ${tamanoLegible(p.megas)}`, p.id === recomendado && el('span', { class: 'etiqueta', style: 'margin-left:8px' }, 'Recomendado')),
+            el('small', {}, p.detalle)))),
+        el('div', { class: 'fila', style: 'margin-top:12px' }, el('button', { class: 'btn primario', onclick: async () => {
+          estadoPulido = { ...estadoPulido, ...(await api.instalarPulido(paquetePulido)) };
+          pintar();
+        } }, 'Instalar pulido local')),
+        el('p', { class: 'sub', style: 'margin:10px 0 0;font-size:12px' }, 'Motor llama.cpp (GitHub) y modelo Qwen3 4B (Hugging Face, licencia Apache 2.0), verificados con una huella antes de usarse.'));
+    }
+    if (e.error) partes.push(el('p', { style: 'color:var(--error);margin:12px 0 0' }, e.error));
+    poner(cuerpo, ...partes);
+  }
+  alCambiarPulido = pintar;
+  pintar();
+  return el('div', { class: 'tarjeta' }, el('h2', {}, 'Pulido local (sin internet)'), cuerpo);
 }
 
 // ---------- Inicio ----------
@@ -510,7 +564,7 @@ function renglonDictado(h, conAcciones = false, alCambiar) {
       } }, 'Guardar y aprender'),
       el('button', { class: 'btn chico', onclick: () => { campoEdicion.value = h.pulido || ''; editor.hidden = true; } }, 'Cancelar')));
   return el('div', { class: 'dictado' },
-    el('div', { class: 'meta' }, fechaCorta(h.fecha), h.app && el('span', {}, h.app), h.tiempos && el('span', { title: `Voz ${h.tiempos.voz} ms · Pulido ${h.tiempos.pulido} ms · Pegar ${h.tiempos.pegado} ms` }, `⏱ ${((h.tiempos.voz + h.tiempos.pulido + h.tiempos.pegado) / 1000).toFixed(1)} s`), textoEt && el('span', { class: `etiqueta ${claseEt}` }, textoEt), h.motor === 'local' && el('span', { class: 'etiqueta', title: 'Transcrito en tu computador' }, 'Local'), h.corregido && el('span', { class: 'etiqueta' }, 'Corregido'),
+    el('div', { class: 'meta' }, fechaCorta(h.fecha), h.app && el('span', {}, h.app), h.tiempos && el('span', { title: `Voz ${h.tiempos.voz} ms · Pulido ${h.tiempos.pulido} ms · Pegar ${h.tiempos.pegado} ms` }, `⏱ ${((h.tiempos.voz + h.tiempos.pulido + h.tiempos.pegado) / 1000).toFixed(1)} s`), textoEt && el('span', { class: `etiqueta ${claseEt}` }, textoEt), h.motor === 'local' && el('span', { class: 'etiqueta', title: 'Transcrito en tu computador' }, 'Local'), h.modo === 'traducir' && el('span', { class: 'etiqueta' }, 'Traducido'), h.modo === 'asistente' && el('span', { class: 'etiqueta' }, 'Asistente'), h.pulidoLocal && el('span', { class: 'etiqueta', title: 'Pulido con la IA de tu computador' }, 'Pulido local'), h.motivo && el('span', { class: 'etiqueta', title: h.motivo }, h.motivo.startsWith('Recuperado') ? 'Recuperado' : 'Error'), h.corregido && el('span', { class: 'etiqueta' }, 'Corregido'),
       conAcciones && el('div', { class: 'acciones', style: 'margin-left:auto;display:flex;gap:6px' },
         h.estado === 'error'
           ? el('button', { class: 'btn chico primario', onclick: async (e) => {
@@ -632,7 +686,7 @@ async function verEstadisticas() {
 async function verAjustes() {
   alCambiarLocal = null; // las tarjetas de esta pantalla se vuelven a enganchar
   paqueteElegido = null;
-  estadoLocal = await api.estadoLocal();
+  [estadoLocal, estadoPulido] = await Promise.all([api.estadoLocal(), api.estadoPulido()]);
   const [ajustes, estadoKey, mics, hayWispr] = await Promise.all([api.leerAjustes(), api.estadoKey(), api.listarMics(), api.existeWispr()]);
   const guardar = async (parcial) => { Object.assign(ajustes, parcial); await api.guardarAjustes(parcial); toast('Guardado ✓'); refrescarLateral(); };
 
@@ -655,8 +709,14 @@ async function verAjustes() {
   const micPerdido = ajustes.micId && !mics.some((m) => m.deviceId === ajustes.micId);
 
   // Atajos
-  function filaAtajo(titulo, clave) {
-    const kbd = el('kbd', {}, nombreAtajo(ajustes[clave]));
+  function filaAtajo(titulo, clave, { opcional = false } = {}) {
+    const sinAtajo = () => !Array.isArray(ajustes[clave]) || !ajustes[clave].length;
+    const kbd = el('kbd', {}, sinAtajo() ? 'Sin atajo' : nombreAtajo(ajustes[clave]));
+    const quitar = opcional && el('button', { class: 'btn chico', hidden: sinAtajo(), onclick: async () => {
+      await guardar({ [clave]: [] });
+      kbd.textContent = 'Sin atajo';
+      quitar.hidden = true;
+    } }, 'Quitar');
     const boton = el('button', { class: 'btn chico', onclick: async () => {
       boton.textContent = 'Presiona el atajo…'; boton.disabled = true;
       const teclas = await api.capturarAtajo();
@@ -668,10 +728,14 @@ async function verAjustes() {
           : 'Esa tecla sola estorbaría al escribir. Úsala con otra tecla o elige Ctrl der, Insert o Bloq Despl.', true);
         return;
       }
+      const otro = ['atajoDictado', 'atajoComando', 'atajoTraducir', 'atajoAsistente']
+        .find((k) => k !== clave && Array.isArray(ajustes[k]) && ajustes[k].length && ajustes[k].join() === teclas.join());
+      if (otro) { toast('Ese atajo ya lo usa otra función.', true); return; }
       await guardar({ [clave]: teclas });
       kbd.textContent = nombreAtajo(teclas);
-    } }, 'Cambiar');
-    return el('div', { class: 'interruptor' }, el('div', {}, titulo), el('div', { class: 'fila' }, kbd, boton));
+      if (quitar) quitar.hidden = false;
+    } }, sinAtajo() ? 'Elegir' : 'Cambiar');
+    return el('div', { class: 'interruptor' }, el('div', {}, titulo), el('div', { class: 'fila' }, kbd, boton, quitar));
   }
 
   // Importar
@@ -706,7 +770,19 @@ async function verAjustes() {
       el('h2', {}, 'Atajos'),
       filaAtajo('Dictar (mantener o doble toque)', 'atajoDictado'),
       filaAtajo('Modo comando (sobre texto seleccionado)', 'atajoComando'),
+      filaAtajo('Dictar y pegar traducido', 'atajoTraducir', { opcional: true }),
+      filaAtajo('Asistente (le hablas a la IA y pega su respuesta)', 'atajoAsistente', { opcional: true }),
       el('div', { class: 'interruptor' }, el('div', {}, 'Cancelar grabación'), el('kbd', {}, 'Esc'))),
+    el('div', { class: 'tarjeta' },
+      el('h2', {}, 'Traducir y asistente'),
+      el('p', { class: 'sub', style: 'margin:0 0 12px' }, 'Elige sus atajos en la tarjeta Atajos. Traducir: hablas en español y se pega en otro idioma. Asistente: lo que dices es una orden para la IA ("escribe un correo para pedir permiso el viernes") y su respuesta se pega donde estás escribiendo; si tienes texto seleccionado, lo cambia según lo que pidas.'),
+      (() => {
+        const s = el('select', { onchange: (e) => guardar({ idiomaTraduccion: e.target.value }) },
+          ['inglés', 'portugués', 'francés', 'italiano', 'alemán', 'español'].map((i) => el('option', { value: i }, i[0].toUpperCase() + i.slice(1))));
+        s.value = ajustes.idiomaTraduccion || 'inglés';
+        return el('label', { class: 'campo' }, el('span', {}, 'Traducir al'), s);
+      })(),
+      interruptor('Mandar una captura de pantalla al asistente', 'Así entiende "responde este correo" o "resume lo que tengo abierto". La captura se envía a Groq solo cuando usas el atajo del asistente y no se guarda.', ajustes.capturaAsistente === true, (v) => guardar({ capturaAsistente: v }))),
     el('div', { class: 'tarjeta' },
       el('h2', {}, 'Pastilla'),
       el('p', { class: 'sub', style: 'margin:0 0 12px' }, 'Dónde se queda fija en la pantalla. En los costados se pone vertical. También puedes arrastrarla y soltarla cerca de un borde.'),
@@ -724,6 +800,7 @@ async function verAjustes() {
       interruptor('Micrófono siempre listo', 'El dictado empieza al instante. El micrófono queda abierto (Windows muestra su ícono), pero solo se graba mientras usas el atajo. Si usas audífonos Bluetooth, apágalo: con el micrófono abierto suenan peor.', ajustes.micListo !== false, (v) => guardar({ micListo: v })),
       interruptor('Aprender de mis correcciones', 'Si corriges una palabra después de que la app pega, la aprende y la agrega al diccionario. Para esto lee el texto del campo donde pegó durante un minuto; no guarda ni envía ese texto a ninguna parte, y no mira campos de contraseña.', ajustes.aprenderCorrecciones !== false, (v) => guardar({ aprenderCorrecciones: v })),
       interruptor('Sonidos al empezar y terminar', null, ajustes.sonidos, (v) => guardar({ sonidos: v })),
+      interruptor('Agregar un espacio después de pegar', 'Así el siguiente dictado no queda pegado al anterior. No se agrega en terminales ni al reemplazar texto seleccionado.', ajustes.espacioFinal !== false, (v) => guardar({ espacioFinal: v })),
       interruptor('Abrir al iniciar Windows', 'Queda en la bandeja, junto a la hora.', ajustes.abrirAlIniciar, (v) => guardar({ abrirAlIniciar: v }))),
     el('div', { class: 'tarjeta' },
       el('h2', {}, 'Modelos'),
@@ -733,6 +810,7 @@ async function verAjustes() {
         ['openai/gpt-oss-120b', 'GPT-OSS 120B (recomendado)'], ['openai/gpt-oss-20b', 'GPT-OSS 20B (más rápido)']]))),
     tarjetaTranscripcion(ajustes, guardar),
     tarjetaModoLocal(),
+    tarjetaPulidoLocal(ajustes, guardar),
     tarjetaActualizacion(),
     el('div', { class: 'tarjeta' },
       el('h2', {}, 'Importar desde Wispr Flow'),

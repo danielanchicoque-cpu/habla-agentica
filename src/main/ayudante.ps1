@@ -6,6 +6,8 @@
 #   {"id":4,"cmd":"teclas","codigos":[54,3613]} -> cuáles de esas teclas están presionadas
 #   {"id":5,"cmd":"texto"}     -> texto del campo con el foco (null si no se puede leer)
 #   {"id":6,"cmd":"editable"}  -> 'si' | 'no' | 'desconocido': ¿hay un campo de texto con el foco?
+#   {"id":7,"cmd":"ventana"}   -> identificador (HWND) de la ventana activa, como texto
+#   {"id":8,"cmd":"activar","ventana":"1234"} -> vuelve a poner esa ventana al frente; true si quedó activa
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
@@ -36,10 +38,41 @@ public static class HablaTeclado {
 public static class HablaVentana {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int cmd);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool unir);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     public static uint PidActivo() {
         uint pid;
         GetWindowThreadProcessId(GetForegroundWindow(), out pid);
         return pid;
+    }
+    public static long Activa() { return GetForegroundWindow().ToInt64(); }
+    // Vuelve a poner al frente la ventana donde empezó el dictado, para que
+    // el texto no caiga en otra si el usuario cambió de ventana mientras se
+    // procesaba. Windows solo deja traer una ventana al frente al proceso que
+    // tiene el foco, así que se une un momento a la cola de entrada de la
+    // ventana activa. Idea tomada de OpenWhispr (MIT).
+    public static bool Activar(long id) {
+        IntPtr h = new IntPtr(id);
+        if (h == IntPtr.Zero || !IsWindow(h)) return false;
+        IntPtr actual = GetForegroundWindow();
+        if (actual == h) return true;
+        if (IsIconic(h)) ShowWindow(h, 9); // SW_RESTORE
+        uint pid;
+        uint hiloActual = GetWindowThreadProcessId(actual, out pid);
+        uint propio = GetCurrentThreadId();
+        bool unido = hiloActual != 0 && hiloActual != propio && AttachThreadInput(propio, hiloActual, true);
+        try {
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
+        } finally {
+            if (unido) AttachThreadInput(propio, hiloActual, false);
+        }
+        return GetForegroundWindow() == h;
     }
 }
 
@@ -249,6 +282,12 @@ while ($true) {
             }
             'editable' {
                 $valor = Revisar-Editable
+            }
+            'ventana' {
+                $valor = [string][HablaVentana]::Activa()
+            }
+            'activar' {
+                $valor = [HablaVentana]::Activar([long]$peticion.ventana)
             }
             default { throw "Comando desconocido: $($peticion.cmd)" }
         }

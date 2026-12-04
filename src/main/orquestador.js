@@ -4,7 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { aplicarDiccionario, pistasWhisper, normalizar } = require('./diccionario');
 const { elegirPrompt } = require('./selectorPrompt');
-const { armarSistema, armarSistemaComando, ErrorGroq } = require('./groq');
+const { armarSistema, armarSistemaComando, armarSistemaTraducir, armarSistemaAsistente, MARCA_SOLO_MOSTRAR, ErrorGroq } = require('./groq');
+
+// Modelo de Groq con visión para el asistente cuando manda captura de pantalla.
+const MODELO_VISION = 'meta-llama/llama-4-scout-17b-16e-instruct';
 
 const DURACION_MINIMA_SEG = 0.5;
 // Volumen RMS máximo por debajo del cual la grabación se considera silencio.
@@ -51,12 +54,27 @@ const MENSAJES = {
 // Terminales: ahí Ctrl+C interrumpe el programa en curso (p. ej. Claude Code).
 const TERMINALES = ['windowsterminal', 'warp', 'cmd', 'powershell', 'pwsh', 'conhost', 'wezterm-gui', 'alacritty', 'mintty', 'hyper', 'tabby'];
 
+// Terminales donde se pega con Ctrl+Shift+V (en varias, Ctrl+V no pega).
+// Warp se deja con Ctrl+V. Lista basada en la de OpenWhispr (MIT).
+const TERMINALES_CTRL_SHIFT_V = ['windowsterminal', 'cmd', 'powershell', 'pwsh', 'conhost', 'wezterm-gui', 'alacritty', 'mintty', 'hyper', 'tabby', 'kitty', 'rio', 'wave', 'termius'];
+
+// Un espacio al final para que el próximo dictado no quede pegado a este.
+// No se agrega si el texto ya termina en espacio o salto de línea, ni en
+// escrituras sin espacios entre palabras (chino, japonés). Idea de OpenWhispr.
+function conEspacioFinal(texto, { activo = true } = {}) {
+  if (!activo || !texto || /\s$/.test(texto)) return texto;
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}　-〿＀-￯]$/u.test(texto)) return texto;
+  return `${texto} `;
+}
+
 function contarPalabras(t) {
   return (t.match(/\S+/g) || []).length;
 }
 
 function crearOrquestador(deps) {
   const { almacen, dirAudios, generarId, ahora, secretos, sistema, pegador, pastilla, groq, aprendiz, motorLocal, aWav } = deps;
+  // Pulido con un modelo de IA en este computador (llama.cpp), opcional.
+  const pulidorLocal = deps.pulidorLocal || null;
   // Muestra el texto con un botón Copiar cuando no hay dónde pegarlo.
   const mostrarCopiar = deps.mostrarCopiar || null;
   const oyentes = [];
@@ -86,7 +104,10 @@ function crearOrquestador(deps) {
     if (grabacion) return;
     if (aprendiz) aprendiz.cancelar(); // un dictado nuevo corta la vigilancia anterior
     const a = ajustes();
-    grabacion = { modo, proceso: sistema.procesoActivo(), seleccion: null, silenciar: !!a.silenciarAudio };
+    // La ventana donde empezó el dictado: se vuelve a activar antes de pegar,
+    // por si el usuario cambió de ventana mientras se procesaba.
+    const ventana = sistema.ventanaActiva ? sistema.ventanaActiva() : Promise.resolve('');
+    grabacion = { modo, proceso: sistema.procesoActivo(), ventana, seleccion: null, silenciar: !!a.silenciarAudio };
     pastilla.enviar('grabar:iniciar', { deviceId: a.micId || null, sonidos: a.sonidos !== false, micListo: a.micListo !== false });
   }
 
@@ -116,7 +137,7 @@ function crearOrquestador(deps) {
     const restaurado = sistema.restaurarAudio();
     // En modo comando la selección se copia al soltar el atajo: copiarla con
     // Alt+Win presionadas mandaría otra combinación.
-    if (g.modo === 'comando') {
+    if (g.modo === 'comando' || g.modo === 'asistente') {
       g.seleccion = Promise.all([restaurado, g.proceso])
         .then(([, proceso]) => (TERMINALES.includes((proceso || '').toLowerCase()) ? '' : pegador.copiarSeleccion()))
         .catch(() => '');
@@ -143,16 +164,17 @@ function crearOrquestador(deps) {
   }
 
   // "Deshacer" en el aviso de cancelación: procesa el audio de la grabación cancelada.
-  function deshacerCancelacion(audio, duracionSeg, nivelMax) {
+  function deshacerCancelacion(audio, duracionSeg, nivelMax, sesion) {
     if (!cancelada || ahora().getTime() > cancelada.hasta) return;
     esperandoAudio = cancelada.g;
     cancelada = null;
-    recibirAudio(audio, duracionSeg, nivelMax);
+    recibirAudio(audio, duracionSeg, nivelMax, sesion);
   }
 
   // `nivelMax` es el volumen RMS más alto de la grabación (0-1); si no se
-  // conoce, no se usa para descartar.
-  function recibirAudio(audio, duracionSeg, nivelMax) {
+  // conoce, no se usa para descartar. `sesion`: id del respaldo del audio en
+  // la pastilla; cuando el dictado queda guardado se avisa para borrarlo.
+  function recibirAudio(audio, duracionSeg, nivelMax, sesion) {
     const g = esperandoAudio;
     esperandoAudio = null;
     if (!g) return;
@@ -160,8 +182,32 @@ function crearOrquestador(deps) {
     const trabajo = { id: generarId(), audio, duracionSeg, silencio, ...g };
     cola = cola.then(() => procesar(trabajo, { pegar: true })).catch((e) => {
       console.error('Habla Agéntica: falló un dictado', e);
+      // Si algo falló antes de guardar, el audio no se pierde.
+      try { guardarAudioConError(trabajo, 'Algo falló, audio guardado'); } catch { /* sin disco: queda el respaldo */ return; }
       emitir('error', 'Algo falló, revisa el historial');
+    }).then(() => { if (sesion && deps.audioProcesado) deps.audioProcesado(sesion); });
+  }
+
+  // Guarda el audio en disco y deja la entrada en el historial con error,
+  // para reintentarla desde ahí.
+  function guardarAudioConError(t, motivo) {
+    const nombre = t.audioGuardado || `${t.id}.webm`;
+    fs.mkdirSync(dirAudios, { recursive: true });
+    fs.writeFileSync(path.join(dirAudios, nombre), Buffer.from(t.audio));
+    const historial = almacen.leer('historial', []);
+    const previa = historial.find((h) => h.id === t.id);
+    guardarEntrada({
+      id: t.id, fecha: t.fecha || ahora().toISOString(), app: '', duracionSeg: t.duracionSeg, crudo: '', pulido: '', palabras: 0, promptUsado: '',
+      ...previa, estado: 'error', audio: nombre, motivo,
     });
+  }
+
+  // Audio que quedó en el respaldo de la pastilla porque la app se cerró
+  // antes de terminar el dictado: se guarda para reintentarlo desde el Historial.
+  function recuperarAudio(audio, duracionSeg) {
+    if (!audio || !audio.byteLength || !(duracionSeg >= DURACION_MINIMA_SEG)) return false;
+    guardarAudioConError({ id: generarId(), audio, duracionSeg }, 'Recuperado tras un cierre inesperado');
+    return true;
   }
 
   async function transcribirLocal(t, pistas) {
@@ -244,75 +290,124 @@ function crearOrquestador(deps) {
     }
 
     const conDiccionario = aplicarDiccionario(crudo, dic);
-    const snippet = (dic.snippets || []).find((s) => normalizar(s.frase) === normalizar(crudo));
+    const snippet = t.modo === 'dictado' || !t.modo ? (dic.snippets || []).find((s) => normalizar(s.frase) === normalizar(crudo)) : null;
     const seleccion = t.seleccion ? await t.seleccion.catch(() => '') : '';
+    const hayLocal = !!(pulidorLocal && pulidorLocal.instalado());
+    const usarLocal = hayLocal && (a.pulirLocal === true || sinPulir);
+    const hayIA = !sinPulir || usarLocal;
 
     // Un comando de voz necesita la IA: sin ella no hay nada que aplicar al texto.
-    if (!snippet && t.modo === 'comando' && seleccion && sinPulir) {
+    if (!snippet && ((t.modo === 'comando' && seleccion) || t.modo === 'asistente' || t.modo === 'traducir') && !hayIA) {
       guardarEntrada({ ...base, crudo, estado: 'vacio', motor: motorUsado });
-      emitir('error', 'Los comandos necesitan la IA de Groq');
+      emitir('error', t.modo === 'traducir' ? 'Traducir necesita la IA de Groq' : t.modo === 'asistente' ? 'El asistente necesita la IA de Groq' : 'Los comandos necesitan la IA de Groq');
       return;
     }
 
     let pulido;
     let estado = 'pulido';
     let promptUsado;
+    let soloMostrar = false; // respuesta que no debe reemplazar la selección
+    let pulidoCon = null; // 'nube' | 'local'
     if (snippet) {
       pulido = snippet.texto;
       promptUsado = 'snippet';
     } else {
       let texto = conDiccionario;
       let instruccionSistema;
+      let cierre;
+      let extra = '';
+      let imagen = null;
+      let modelo = a.modeloPulido || 'openai/gpt-oss-120b';
+      let timeoutMs = 8000;
       if (t.modo === 'comando' && seleccion) {
         texto = seleccion;
         // Si la orden es el nombre de un comando guardado ("Más formal"), se usa su texto.
         const guardado = (prompts.comandos || []).find((c) => normalizar(c.nombre) === normalizar(conDiccionario));
         instruccionSistema = armarSistemaComando(guardado ? guardado.texto : conDiccionario);
+        cierre = 'Devuelve solo el texto resultante.';
         promptUsado = 'comando';
+      } else if (t.modo === 'traducir') {
+        const idioma = a.idiomaTraduccion || 'inglés';
+        instruccionSistema = armarSistemaTraducir(prompts, idioma);
+        cierre = `Devuelve solo la traducción al ${idioma}, sin responderla.`;
+        promptUsado = 'traducir';
+      } else if (t.modo === 'asistente') {
+        imagen = a.capturaAsistente && deps.capturarPantalla ? await deps.capturarPantalla().catch(() => null) : null;
+        instruccionSistema = armarSistemaAsistente({ conSeleccion: !!seleccion, conImagen: !!imagen });
+        if (seleccion) extra = `<seleccion>\n${seleccion}\n</seleccion>`;
+        cierre = seleccion ? 'Devuelve solo el resultado.' : 'Devuelve solo tu respuesta, lista para pegar.';
+        if (imagen) modelo = a.modeloVision || MODELO_VISION;
+        timeoutMs = 30000;
+        promptUsado = 'asistente';
       } else {
         const promptApp = elegirPrompt(proceso, prompts);
         instruccionSistema = armarSistema(prompts, promptApp);
         promptUsado = promptApp.id;
       }
       const t1 = Date.now();
-      if (sinPulir) {
+      const opciones = { texto, instruccionSistema, cierre, extra, timeoutMs };
+      const conNube = async () => {
+        try {
+          return await groq.pulir({ ...opciones, imagen, key: t.key, modelo });
+        } catch (e) {
+          // Si el modelo con visión falla, se intenta sin la captura.
+          if (imagen) return groq.pulir({ ...opciones, key: t.key, modelo: a.modeloPulido || 'openai/gpt-oss-120b' });
+          throw e;
+        }
+      };
+      const conLocal = () => pulidorLocal.pulir(opciones);
+      if (!hayIA) {
         pulido = conDiccionario;
         estado = 'crudo';
       } else {
         try {
-          pulido = await groq.pulir({ texto, instruccionSistema, key: t.key, modelo: a.modeloPulido || 'openai/gpt-oss-120b' });
+          if (usarLocal) { pulido = await conLocal(); pulidoCon = 'local'; } else { pulido = await conNube(); pulidoCon = 'nube'; }
         } catch {
-          pulido = conDiccionario;
-          estado = 'crudo';
+          // Sin conexión con Groq: si está el pulido local, se usa ese.
+          try {
+            if (!usarLocal && hayLocal) { pulido = await conLocal(); pulidoCon = 'local'; } else throw new Error('sin respaldo');
+          } catch {
+            pulido = conDiccionario;
+            estado = 'crudo';
+          }
         }
+      }
+      if (t.modo === 'asistente' && pulido.startsWith(MARCA_SOLO_MOSTRAR)) {
+        soloMostrar = true;
+        pulido = pulido.slice(MARCA_SOLO_MOSTRAR.length).trim();
       }
       tiempos.pulido = Date.now() - t1;
     }
 
     // Se guarda antes de pegar: si el portapapeles falla, el texto no se pierde.
-    const entrada = { ...base, crudo, pulido, palabras: contarPalabras(pulido), promptUsado, estado, tiempos, motor: motorUsado };
+    const entrada = { ...base, crudo, pulido, palabras: contarPalabras(pulido), promptUsado, estado, tiempos, motor: motorUsado, modo: t.modo || 'dictado', ...(pulidoCon === 'local' ? { pulidoLocal: true } : {}) };
     guardarEntrada(entrada);
+    if (!pegar) return;
+    // Vuelve a la ventana donde empezó el dictado (si el usuario cambió).
+    const ventana = t.ventana ? await Promise.resolve(t.ventana).catch(() => '') : '';
+    if (ventana && sistema.activarVentana) await sistema.activarVentana(ventana);
+    // Una respuesta del asistente sobre el texto seleccionado no lo reemplaza.
     // Sin un campo de texto con el foco (p. ej. el escritorio), Ctrl+V no
     // haría nada: se muestra el texto para copiarlo.
-    if (pegar && mostrarCopiar && sistema.campoEditable && (await sistema.campoEditable()) === 'no') {
+    if (mostrarCopiar && (soloMostrar || (sistema.campoEditable && (await sistema.campoEditable()) === 'no'))) {
       mostrarCopiar(pulido);
       emitir('reposo');
       return;
     }
-    if (pegar) {
-      try {
-        const t2 = Date.now();
-        // Hasta que se manda Ctrl+V; después solo se restaura el portapapeles.
-        await pegador.pegar(pulido, { alPegar: () => { tiempos.pegado = Date.now() - t2; } });
-        guardarEntrada(entrada);
-      } catch (e) {
-        console.error('Habla Agéntica: no se pudo pegar', e);
-        emitir('error', 'No se pudo pegar, quedó en el historial');
-        return;
-      }
+    const terminal = TERMINALES_CTRL_SHIFT_V.includes((proceso || '').toLowerCase());
+    const textoPegar = conEspacioFinal(pulido, { activo: a.espacioFinal !== false && !snippet && !seleccion && !terminal });
+    try {
+      const t2 = Date.now();
+      // Hasta que se manda Ctrl+V; después solo se restaura el portapapeles.
+      await pegador.pegar(textoPegar, { terminal, alPegar: () => { tiempos.pegado = Date.now() - t2; } });
+      guardarEntrada(entrada);
+    } catch (e) {
+      console.error('Habla Agéntica: no se pudo pegar', e);
+      emitir('error', 'No se pudo pegar, quedó en el historial');
+      return;
     }
     // Vigila el campo unos segundos: si corriges una palabra, la aprende.
-    if (pegar && aprendiz && a.aprenderCorrecciones !== false) aprendiz.observar({ pulido }).catch(() => {});
+    if (aprendiz && a.aprenderCorrecciones !== false && (t.modo === 'dictado' || !t.modo)) aprendiz.observar({ pulido }).catch(() => {});
     if (estado === 'crudo' && !sinPulir) emitir('aviso', 'Pegado sin pulir');
     else emitir('reposo');
   }
@@ -354,6 +449,7 @@ function crearOrquestador(deps) {
     cancelar,
     errorGrabacion,
     recibirAudio,
+    recuperarAudio,
     reintentar,
     limpiarAudiosViejos,
     grabando: () => grabacion !== null,
@@ -362,4 +458,4 @@ function crearOrquestador(deps) {
   };
 }
 
-module.exports = { crearOrquestador, MENSAJES };
+module.exports = { crearOrquestador, MENSAJES, conEspacioFinal };

@@ -2,7 +2,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
-const { app, BrowserWindow, Tray, Menu, ipcMain, clipboard, ClipboardItem, safeStorage, screen, nativeImage, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, clipboard, ClipboardItem, safeStorage, screen, nativeImage, Notification, desktopCapturer, powerMonitor } = require('electron');
 
 app.setName('Habla Agentica');
 app.setAppUserModelId('com.daniel.hablaagentica');
@@ -17,6 +17,7 @@ const { crearOrquestador } = require('./orquestador');
 const { crearAprendiz } = require('./aprendizaje');
 const { crearActualizador } = require('./actualizador');
 const { crearMotorLocal } = require('./motorLocal');
+const { crearPulidorLocal } = require('./pulidorLocal');
 const { posicionPastilla, rectTarjeta, ladoMasCercano, cursorSobrePastilla, botonBajoCursor: botonEnCursor } = require('./posicionPastilla');
 const groq = require('./groq');
 
@@ -33,6 +34,12 @@ const AJUSTES_POR_DEFECTO = {
   modeloPulido: 'openai/gpt-oss-120b',
   atajoDictado: [54, 3613], // Shift derecho + Ctrl derecho
   atajoComando: [56, 3675], // Alt izquierdo + Win izquierdo
+  atajoTraducir: [], // dictar y pegar traducido (sin atajo hasta que lo elijas)
+  atajoAsistente: [], // hablarle a la IA y pegar su respuesta
+  idiomaTraduccion: 'inglés',
+  capturaAsistente: false, // mandar una captura de pantalla al asistente
+  espacioFinal: true, // un espacio después de pegar, para el siguiente dictado
+  pulirLocal: false, // pulir con la IA local (llama.cpp) en vez de Groq
 };
 
 const RAIZ = path.join(__dirname, '..', '..');
@@ -51,6 +58,7 @@ let tray = null;
 let teclado = null;
 let sistema = null;
 let motorLocal = null;
+let pulidorLocal = null;
 const detectores = [];
 
 if (!app.requestSingleInstanceLock()) {
@@ -152,10 +160,25 @@ ipcMain.on('copiar:copiar', () => clipboard.writeText(textoTarjeta));
 ipcMain.on('copiar:cerrar', cerrarTarjeta);
 
 // Deja el micrófono abierto y listo para que el dictado arranque al instante.
-function prepararMic(almacen) {
+function prepararMic(almacen, { reabrir = false } = {}) {
   if (!pastilla || pastilla.isDestroyed() || PROBAR_PASTILLA) return;
   const a = { ...AJUSTES_POR_DEFECTO, ...almacen.leer('ajustes', {}) };
-  pastilla.webContents.send('grabar:preparar', { deviceId: a.micId || null, micListo: a.micListo !== false });
+  pastilla.webContents.send('grabar:preparar', { deviceId: a.micId || null, micListo: a.micListo !== false, reabrir });
+}
+
+// Captura de la pantalla donde está el cursor, para el asistente. Se reduce
+// a 1568 px de lado mayor (los modelos con visión no ven más detalle) y se
+// manda como JPEG. Idea tomada de OpenWhispr (MIT).
+const LADO_MAX_CAPTURA = 1568;
+async function capturarPantalla() {
+  const pantalla = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const { width, height } = pantalla.size;
+  const escala = Math.min(1, LADO_MAX_CAPTURA / Math.max(width, height));
+  const tam = { width: Math.round(width * escala), height: Math.round(height * escala) };
+  const fuentes = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: tam });
+  const fuente = fuentes.find((f) => String(f.display_id) === String(pantalla.id)) || fuentes[0];
+  if (!fuente || fuente.thumbnail.isEmpty()) return null;
+  return `data:image/jpeg;base64,${fuente.thumbnail.toJPEG(80).toString('base64')}`;
 }
 
 function abrirPanel(seccion) {
@@ -306,7 +329,9 @@ function cablearAtajos(orquestador, almacen) {
   function construir() {
     const a = { ...AJUSTES_POR_DEFECTO, ...almacen.leer('ajustes', {}) };
     detectores.length = 0;
-    for (const [combo, modo] of [[a.atajoDictado, 'dictado'], [a.atajoComando, 'comando']]) {
+    const pares = [[a.atajoDictado, 'dictado'], [a.atajoComando, 'comando'], [a.atajoTraducir, 'traducir'], [a.atajoAsistente, 'asistente']];
+    for (const [combo, modo] of pares) {
+      if (!Array.isArray(combo) || !combo.length) continue; // atajo opcional sin elegir
       const d = crearDetector({ combo, ...reloj });
       d.on('iniciar', (tipo) => (tipo === 'manos-libres' ? orquestador.manosLibres() : orquestador.iniciar(modo)));
       d.on('detener', () => orquestador.detener());
@@ -363,6 +388,15 @@ async function arrancar() {
     dir: path.join(dirDatos, 'motor-local'),
     alCambiar: (estado) => { if (panel && !panel.isDestroyed()) panel.webContents.send('local:estado', estado); },
   });
+  // Pulido local: un modelo de IA pequeño (llama.cpp) para pulir sin internet.
+  pulidorLocal = crearPulidorLocal({
+    dir: path.join(dirDatos, 'pulido-local'),
+    alCambiar: (estado) => { if (panel && !panel.isDestroyed()) panel.webContents.send('pulido:estado', estado); },
+  });
+  // Si el usuario prefiere pulir en local, el modelo se carga ya (tarda unos segundos).
+  if (pulidorLocal.instalado() && almacen.leer('ajustes', {}).pulirLocal === true) {
+    pulidorLocal.iniciar().catch((e) => console.error('Habla Agéntica: pulido local', e.message));
+  }
   // Pasa un audio a WAV de 16 kHz con el decodificador de la pastilla.
   const wavPendientes = new Map();
   let siguienteWav = 1;
@@ -412,6 +446,10 @@ async function arrancar() {
     pastilla: { enviar: (canal, ...args) => pastilla && !pastilla.isDestroyed() && pastilla.webContents.send(canal, ...args) },
     groq,
     mostrarCopiar,
+    pulidorLocal,
+    capturarPantalla,
+    // El dictado quedó guardado: la pastilla borra su respaldo del audio.
+    audioProcesado: (sesion) => pastilla && !pastilla.isDestroyed() && pastilla.webContents.send('respaldo:borrar', sesion),
   });
   orquestador.on('estado', (estado, texto) => {
     pastilla.webContents.send('estado', estado, texto);
@@ -427,10 +465,28 @@ async function arrancar() {
   }, 2000);
   orquestador.limpiarAudiosViejos();
 
-  ipcMain.on('grabar:audio', (_e, buf, duracionSeg, nivelMax) => orquestador.recibirAudio(Buffer.from(buf), duracionSeg, nivelMax));
+  ipcMain.on('grabar:audio', (_e, buf, duracionSeg, nivelMax, sesion) => orquestador.recibirAudio(Buffer.from(buf), duracionSeg, nivelMax, sesion));
+  // Audio que quedó en el respaldo de la pastilla tras un cierre inesperado.
+  ipcMain.on('respaldo:recuperado', (_e, sesion, buf, duracionSeg) => {
+    try {
+      if (orquestador.recuperarAudio(Buffer.from(buf), duracionSeg)) orquestador.avisar('Recuperé un dictado: está en el Historial');
+    } catch (e) {
+      console.error('Habla Agéntica: no se pudo recuperar un audio', e);
+      return; // se deja el respaldo para intentarlo en el próximo arranque
+    }
+    pastilla.webContents.send('respaldo:borrar', sesion);
+  });
+  // Ya se pueden recibir: la pastilla revisa si quedaron grabaciones a medias.
+  const revisarRespaldo = () => pastilla && !pastilla.isDestroyed() && pastilla.webContents.send('respaldo:revisar');
+  if (pastilla.webContents.isLoading()) pastilla.webContents.once('did-finish-load', revisarRespaldo); else revisarRespaldo();
   ipcMain.on('grabar:error', (_e, tipo) => orquestador.errorGrabacion(tipo));
   ipcMain.on('grabar:iniciada', () => { cerrarTarjeta(); orquestador.grabacionIniciada(); });
-  ipcMain.on('grabar:deshacer', (_e, buf, duracionSeg, nivelMax) => orquestador.deshacerCancelacion(Buffer.from(buf), duracionSeg, nivelMax));
+  ipcMain.on('grabar:deshacer', (_e, buf, duracionSeg, nivelMax, sesion) => orquestador.deshacerCancelacion(Buffer.from(buf), duracionSeg, nivelMax, sesion));
+  // Al volver de suspensión o desbloquear, el micrófono abierto puede quedar
+  // "dormido" (entrega silencio): se reabre en segundo plano.
+  for (const evento of ['resume', 'unlock-screen']) {
+    powerMonitor.on(evento, () => setTimeout(() => prepararMic(almacen, { reabrir: true }), 1500));
+  }
   // Botones ✓ y ✕ de la pastilla: además, los atajos vuelven a reposo
   // (por si estaban en manos libres).
   // El clic puede llegar dos veces (por la ventana y por el gancho global del
@@ -519,7 +575,7 @@ async function arrancar() {
   }
 
   try {
-    require('./ipc').registrar({ motorLocal, aplicarMotor, actualizador, versionApp: app.getVersion(), almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, abrirPanel, pastilla: () => pastilla, prepararMic: () => prepararMic(almacen), aprendiz, AJUSTES_POR_DEFECTO, ubicarPastilla: () => ubicarPastilla(almacen) });
+    require('./ipc').registrar({ motorLocal, pulidorLocal, aplicarMotor, actualizador, versionApp: app.getVersion(), almacen, secretos, orquestador, pegador, groq, teclado, reconstruirAtajos, abrirPanel, pastilla: () => pastilla, prepararMic: () => prepararMic(almacen), aprendiz, AJUSTES_POR_DEFECTO, ubicarPastilla: () => ubicarPastilla(almacen) });
   } catch (e) {
     if (e.code !== 'MODULE_NOT_FOUND') throw e;
   }
@@ -550,5 +606,6 @@ app.on('will-quit', (e) => {
   }
   if (teclado) teclado.detener();
   if (motorLocal) motorLocal.detener();
+  if (pulidorLocal) pulidorLocal.detener();
   if (sistema) sistema.cerrar();
 });

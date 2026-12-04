@@ -66,7 +66,12 @@ function ponerEstado(estado, texto) {
     progreso.classList.remove('corriendo');
     void progreso.offsetWidth; // reinicia la animación de la barrita
     progreso.classList.add('corriendo');
-    timerMensaje = setTimeout(() => { cancelacion = null; ponerEstado('reposo'); }, DURACION_AVISO_CANCELADO_MS);
+    timerMensaje = setTimeout(() => {
+      // Pasó el tiempo de Deshacer: la grabación cancelada ya no se necesita.
+      if (cancelacion) respaldo.borrar(cancelacion.sesion);
+      cancelacion = null;
+      ponerEstado('reposo');
+    }, DURACION_AVISO_CANCELADO_MS);
   }
 }
 
@@ -220,10 +225,13 @@ function cerrarMic() {
 }
 
 // Main pide dejar el micrófono listo al arrancar y cuando cambian los ajustes.
-async function preparar({ deviceId, micListo: listo }) {
+async function preparar({ deviceId, micListo: listo, reabrir = false }) {
   micListo = listo !== false;
   if (grabacion || arrancando) return;
   if (!micListo) { cerrarMic(); return; }
+  // Tras suspender o bloquear el equipo, el micrófono puede seguir "vivo"
+  // pero entregar silencio: se cierra y se vuelve a abrir.
+  if (reabrir) cerrarMic();
   try { await abrirMic(deviceId); } catch { /* se reintenta al dictar */ }
 }
 
@@ -240,6 +248,8 @@ async function iniciar({ deviceId, sonidos: conSonidos, micListo: listo }) {
   if (grabacion || arrancando) return;
   arrancando = true;
   terminarPendiente = null;
+  // Una grabación nueva cierra la opción de Deshacer: su respaldo ya no sirve.
+  if (cancelacion) respaldo.borrar(cancelacion.sesion);
   cancelacion = null;
   sonidos = conSonidos !== false;
   if (listo !== undefined) micListo = listo !== false;
@@ -247,9 +257,15 @@ async function iniciar({ deviceId, sonidos: conSonidos, micListo: listo }) {
     const m = await abrirMic(deviceId);
     if (m.audioCtx.state === 'suspended') m.audioCtx.resume();
     const recorder = new MediaRecorder(m.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 32000 });
-    const g = { stream: m.stream, recorder, trozos: [], inicio: performance.now(), audioCtx: m.audioCtx, analizador: m.analizador, cancelada: false, nivelMax: 0 };
+    const g = { stream: m.stream, recorder, trozos: [], inicio: performance.now(), audioCtx: m.audioCtx, analizador: m.analizador, cancelada: false, nivelMax: 0, sesion: respaldo.nuevaSesion() };
     grabacion = g;
-    recorder.ondataavailable = (e) => { if (e.data.size) g.trozos.push(e.data); };
+    recorder.ondataavailable = (e) => {
+      if (!e.data.size) return;
+      g.trozos.push(e.data);
+      // Cada segundo se guarda una copia: si la app se cierra antes de
+      // terminar el dictado, el audio se recupera al volver a abrirla.
+      respaldo.guardar(g.sesion, g.trozos.length - 1, e.data, (performance.now() - g.inicio) / 1000);
+    };
     recorder.start(1000);
     ponerEstado('grabando');
     tono(TONOS.iniciar);
@@ -285,12 +301,12 @@ function terminar(cancelar, { tono: conTono = true, silencioso = false } = {}) {
     const blob = new Blob(g.trozos, { type: 'audio/webm' });
     if (g.cancelada) {
       // Un toque accidental no muestra aviso; una grabación real se puede deshacer.
-      if (silencioso || duracionSeg < MIN_SEG_PARA_DESHACER) { ponerEstado('reposo'); return; }
-      cancelacion = { audio: await blob.arrayBuffer(), duracionSeg, nivelMax: g.nivelMax };
+      if (silencioso || duracionSeg < MIN_SEG_PARA_DESHACER) { respaldo.borrar(g.sesion); ponerEstado('reposo'); return; }
+      cancelacion = { audio: await blob.arrayBuffer(), duracionSeg, nivelMax: g.nivelMax, sesion: g.sesion };
       ponerEstado('cancelado', 'Transcripción cancelada');
       return;
     }
-    window.pastilla.enviar('grabar:audio', await blob.arrayBuffer(), duracionSeg, g.nivelMax);
+    window.pastilla.enviar('grabar:audio', await blob.arrayBuffer(), duracionSeg, g.nivelMax, g.sesion);
   };
   g.recorder.stop();
   if (!cancelar) ponerEstado('procesando');
@@ -310,7 +326,7 @@ document.getElementById('btn-deshacer').addEventListener('click', (e) => {
   if (!cancelacion) return;
   const c = cancelacion;
   cancelacion = null;
-  window.pastilla.enviar('grabar:deshacer', c.audio, c.duracionSeg, c.nivelMax);
+  window.pastilla.enviar('grabar:deshacer', c.audio, c.duracionSeg, c.nivelMax, c.sesion);
   ponerEstado('procesando');
 });
 
@@ -333,6 +349,80 @@ window.addEventListener('mouseup', () => {
   pintarClase();
   window.pastilla.enviar('pastilla:arrastrar', 'fin');
 });
+
+// ---------- respaldo del audio ----------
+// Guarda los trozos de cada grabación en IndexedDB hasta que main avisa que
+// el dictado quedó guardado. Si la app se cierra o se cuelga a mitad de un
+// dictado, al volver a abrirla el audio se manda a main para que quede en el
+// Historial y se pueda reintentar. Idea tomada de OpenWhispr (MIT).
+const respaldo = (() => {
+  const BD = 'habla-respaldo';
+  const TABLA = 'trozos';
+  let bd = null;
+  const abrir = () => {
+    if (bd) return bd;
+    bd = new Promise((resolver, rechazar) => {
+      const pet = indexedDB.open(BD, 1);
+      pet.onupgradeneeded = () => {
+        const t = pet.result.createObjectStore(TABLA, { keyPath: ['sesion', 'indice'] });
+        t.createIndex('sesion', 'sesion');
+      };
+      pet.onsuccess = () => {
+        // Si Chromium cierra la conexión (datos borrados), se reabre en la próxima escritura.
+        pet.result.onclose = () => { bd = null; };
+        resolver(pet.result);
+      };
+      pet.onerror = () => { bd = null; rechazar(pet.error); };
+    });
+    return bd;
+  };
+  const tx = async (modo, fn) => {
+    const base = await abrir();
+    return new Promise((resolver, rechazar) => {
+      const t = base.transaction(TABLA, modo);
+      const r = fn(t.objectStore(TABLA));
+      t.oncomplete = () => resolver(r && r.result);
+      t.onerror = () => rechazar(t.error);
+      t.onabort = () => rechazar(t.error);
+    });
+  };
+  let fallo = false;
+  const avisarFallo = (e) => { if (!fallo) { fallo = true; console.warn('Habla Agéntica: sin respaldo del audio', e); } };
+  return {
+    nuevaSesion: () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    guardar(sesion, indice, blob, duracionSeg) {
+      tx('readwrite', (t) => t.put({ sesion, indice, blob, duracionSeg })).catch(avisarFallo);
+    },
+    borrar(sesion) {
+      if (!sesion) return;
+      tx('readwrite', (t) => t.delete(IDBKeyRange.bound([sesion, 0], [sesion, Infinity]))).catch(avisarFallo);
+    },
+    // Grabaciones que quedaron sin terminar (de una sesión anterior de la app).
+    async pendientes() {
+      const todos = await tx('readonly', (t) => t.getAll());
+      const porSesion = new Map();
+      for (const r of todos || []) {
+        if (!porSesion.has(r.sesion)) porSesion.set(r.sesion, []);
+        porSesion.get(r.sesion).push(r);
+      }
+      return [...porSesion.entries()].map(([sesion, trozos]) => {
+        trozos.sort((a, b) => a.indice - b.indice);
+        return { sesion, blob: new Blob(trozos.map((t) => t.blob), { type: 'audio/webm' }), duracionSeg: Math.max(...trozos.map((t) => t.duracionSeg)) };
+      });
+    },
+  };
+})();
+
+// Al abrir la app, cuando main ya puede recibirlas, se le mandan las
+// grabaciones que quedaron a medias.
+window.pastilla.on('respaldo:revisar', async () => {
+  try {
+    for (const p of await respaldo.pendientes()) {
+      window.pastilla.enviar('respaldo:recuperado', p.sesion, await p.blob.arrayBuffer(), p.duracionSeg);
+    }
+  } catch (e) { console.warn('Habla Agéntica: no se pudo revisar el respaldo', e); }
+});
+window.pastilla.on('respaldo:borrar', (sesion) => respaldo.borrar(sesion));
 
 // ---------- mensajes de main ----------
 window.pastilla.on('pastilla:lado', ponerLado);

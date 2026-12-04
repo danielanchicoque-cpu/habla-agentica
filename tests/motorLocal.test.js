@@ -91,13 +91,18 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 describe('catálogo', () => {
   it('trae huellas SHA-256 de 64 caracteres y direcciones fijas', () => {
-    for (const p of Object.values(PAQUETES)) {
+    for (const p of Object.values(PAQUETES).filter((x) => x.motor)) {
       expect(p.motor.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(p.motor.url).toMatch(/^https:\/\/github\.com\/ggml-org\/whisper\.cpp\/releases\/download\/v1\.9\.2\//);
     }
-    for (const m of Object.values(MODELOS)) {
+    for (const pieza of PAQUETES.parakeet.piezas) {
+      expect(pieza.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(pieza.url).toMatch(/^https:\/\/registry\.npmjs\.org\/sherpa-onnx-(node|win-x64)\/-\/sherpa-onnx-(node|win-x64)-\d+\.\d+\.\d+\.tgz$/);
+    }
+    for (const [id, m] of Object.entries(MODELOS)) {
       expect(m.sha256).toMatch(/^[0-9a-f]{64}$/);
-      expect(m.url).toMatch(/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[0-9a-f]{40}\//);
+      if (id === 'parakeet') expect(m.url).toMatch(/^https:\/\/github\.com\/k2-fsa\/sherpa-onnx\/releases\/download\/asr-models\//);
+      else expect(m.url).toMatch(/^https:\/\/huggingface\.co\/ggerganov\/whisper\.cpp\/resolve\/[0-9a-f]{40}\//);
     }
   });
 });
@@ -284,5 +289,88 @@ describe('detectarHardware', () => {
   it('sin nvidia-smi dice que no hay', async () => {
     const ejecutar = (_c, _a, _o, cb) => cb(new Error('no existe'));
     expect(await detectarHardware({ ejecutar })).toEqual({ nvidia: false, gpu: null, vramMB: 0 });
+  });
+});
+
+describe('Parakeet', () => {
+  const NODO = Buffer.from('tgz-node');
+  const BIN = Buffer.from('tgz-win');
+  const MOD = Buffer.from('modelo-parakeet');
+  const catParakeet = {
+    paquetes: {
+      parakeet: {
+        id: 'parakeet', tipo: 'parakeet', nombre: 'Parakeet', detalle: 'x', modelo: 'p',
+        piezas: [
+          { archivo: 'n.tgz', url: 'https://ejemplo.test/n.tgz', sha256: sha(NODO), bytes: NODO.length, carpeta: path.join('node_modules', 'sherpa-onnx-node') },
+          { archivo: 'w.tgz', url: 'https://ejemplo.test/w.tgz', sha256: sha(BIN), bytes: BIN.length, carpeta: path.join('node_modules', 'sherpa-onnx-win-x64') },
+        ],
+      },
+    },
+    modelos: { p: { archivo: 'p.tar.bz2', url: 'https://ejemplo.test/p.tar.bz2', sha256: sha(MOD), bytes: MOD.length, carpeta: 'pk' } },
+  };
+  const fetchP = async (url) => {
+    if (url.endsWith('n.tgz')) return respuesta(NODO);
+    if (url.endsWith('w.tgz')) return respuesta(BIN);
+    if (url.endsWith('p.tar.bz2')) return respuesta(MOD);
+    throw new Error(`URL inesperada: ${url}`);
+  };
+  const extraidos = [];
+  const extraerP = async (archivo, destino, opciones) => {
+    extraidos.push({ archivo: path.basename(archivo), opciones });
+    fs.mkdirSync(destino, { recursive: true });
+    if (archivo.endsWith('w.tgz')) fs.writeFileSync(path.join(destino, 'sherpa-onnx.node'), 'bin');
+    if (archivo.endsWith('p.tar.bz2')) {
+      fs.mkdirSync(path.join(destino, 'pk'), { recursive: true });
+      for (const a of ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']) fs.writeFileSync(path.join(destino, 'pk', a), 'x');
+    }
+  };
+  const wav = () => {
+    const b = Buffer.alloc(44 + 4);
+    b.write('RIFF', 0); b.writeUInt32LE(40, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16);
+    b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+    b.write('data', 36); b.writeUInt32LE(4, 40); b.writeInt16LE(16384, 44); b.writeInt16LE(-32768, 46);
+    return b;
+  };
+
+  it('instala el complemento y el modelo, y transcribe sin lanzar procesos', async () => {
+    let config;
+    let recibido;
+    const sherpaFalso = {
+      OfflineRecognizer: {
+        createAsync: async (c) => {
+          config = c;
+          return {
+            createStream: () => ({ acceptWaveform: (w) => { recibido = w; } }),
+            decodeAsync: async () => {},
+            getResult: () => ({ text: ' Hola,   mundo. ' }),
+          };
+        },
+      },
+    };
+    const motor = crearMotorLocal({
+      dir, catalogo: catParakeet, fetchFn: fetchP, extraer: extraerP, lanzar: lanzarFalso(),
+      elegirPuerto: async () => 1, limpiarHuerfano: async () => {}, cargarSherpa: () => sherpaFalso,
+    });
+    const e = await motor.instalar('parakeet');
+    expect(e.error).toBe(null);
+    expect(extraidos.filter((x) => x.archivo.endsWith('.tgz')).every((x) => x.opciones && x.opciones.niveles === 1)).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'modelos', 'p.tar.bz2'))).toBe(false); // se borra tras descomprimir
+    const texto = await motor.transcribir({ wav: wav() });
+    expect(texto).toBe('Hola, mundo.');
+    expect(procesos).toHaveLength(0);
+    expect(config.modelConfig.modelType).toBe('nemo_transducer');
+    expect(recibido.sampleRate).toBe(16000);
+    expect(Array.from(recibido.samples)).toEqual([0.5, -1]);
+    await motor.detener();
+  });
+
+  it('explica si falta Visual C++ al cargar el complemento', async () => {
+    const motor = crearMotorLocal({
+      dir, catalogo: catParakeet, fetchFn: fetchP, extraer: extraerP, lanzar: lanzarFalso(),
+      elegirPuerto: async () => 1, limpiarHuerfano: async () => {},
+      cargarSherpa: () => { throw new Error('The specified module could not be found.'); },
+    });
+    await motor.instalar('parakeet');
+    await expect(motor.transcribir({ wav: wav() })).rejects.toThrow(/Visual C\+\+/);
   });
 });

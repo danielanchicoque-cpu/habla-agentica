@@ -1,5 +1,42 @@
 # Cambios
 
+## Sin publicar
+
+**Dos atajos nuevos (opcionales, se eligen en Ajustes → Atajos).**
+- **Dictar y pegar traducido:** hablas en español y se pega en inglés (o portugués, francés, italiano o alemán; se elige en Ajustes).
+- **Asistente:** lo que dices es una orden para la IA ("escribe un correo para pedir el viernes libre") y su respuesta se pega donde estás escribiendo. Con texto seleccionado lo cambia según lo que pidas; si preguntas *sobre* ese texto ("¿qué quiere decir esto?"), la respuesta sale en la tarjeta de Copiar en vez de pegarse encima. Opcional: mandar una captura de pantalla para que entienda "responde este correo".
+
+**Modo local más rápido sin tarjeta gráfica: Parakeet.** Nuevo paquete en **Ajustes → Modo local** con el modelo Parakeet de NVIDIA (entiende español) sobre sherpa-onnx. Menos de un segundo por dictado en CPU (0,9 s para 8 s de audio, medido en un i7 de 13.ª generación), contra unos 3 s del paquete ligero de Whisper. Es el recomendado si no tienes NVIDIA. Descarga 496 MB, todo verificado con huella SHA-256.
+
+**Pulido local (sin internet).** Nueva tarjeta en Ajustes para instalar un modelo de IA pequeño (Qwen3 4B, licencia Apache 2.0) que corre en tu computador con llama.cpp. Se usa cuando no hay key de Groq o no hay conexión, o siempre si activas **Pulir siempre en este computador**: así el texto tampoco sale de tu PC. Con tarjeta gráfica (NVIDIA, AMD o Intel, por Vulkan) o solo con el procesador (unos 2 a 4 segundos por dictado en un i7).
+
+**El texto cae donde empezaste a dictar.** Si cambias de ventana mientras se procesa el dictado, la app vuelve a la ventana original antes de pegar.
+
+**Menos frases inventadas.** La transcripción en la nube quita los tramos que el propio Whisper marca como silencio, así que "gracias por ver el video" y similares ya no se pegan aunque aparezcan al final de un dictado real. Y el pulido repite la instrucción al final del mensaje, para que la IA no *responda* lo que dictaste.
+
+**Terminales.** En Windows Terminal, PowerShell, cmd, Alacritty, WezTerm, mintty y otras, se pega con Ctrl+Shift+V.
+
+**Un espacio después de pegar**, para que el siguiente dictado no quede pegado al anterior (no se agrega a snippets, en terminales ni al reemplazar una selección). Se apaga en Ajustes.
+
+**No se pierde el audio si la app se cierra.** Mientras grabas, el audio se va guardando en un respaldo; si la app se cierra o se cuelga a mitad de un dictado, al volver a abrirla queda en el Historial como **Recuperado** para reintentarlo.
+
+**El micrófono se reabre al volver de suspensión** o al desbloquear el equipo (con "Micrófono siempre listo" a veces quedaba entregando silencio).
+
+**Elige dónde va la pastilla en Ajustes → Pastilla**, además de arrastrándola.
+
+Varias de estas ideas vienen de [OpenWhispr](https://github.com/OpenWhispr/openwhispr) (MIT).
+
+**La pastilla tiene tres lugares fijos.** Abajo, a la izquierda o a la derecha, siempre centrada en ese borde. Arrástrala y suéltala: si la sueltas cerca de un costado va a ese lado (vertical); si no, abajo. Ya no se guarda en coordenadas: si cambias de pantalla o de resolución vuelve a ubicarse sola y no se puede perder fuera de la pantalla. Quien la tenía perdida la verá otra vez abajo al centro.
+
+**Si no hay dónde pegar, te deja copiarlo.** Si dictas sin un campo de texto activo (por ejemplo, con el escritorio enfocado), aparece una tarjeta junto a la pastilla con el texto y un botón **Copiar**. Ante la duda la app pega como siempre; la tarjeta solo sale cuando está claro que no hay campo.
+
+**Silenciar ya no apaga la app.** Al grabar se silencian las demás apps una por una (como el mezclador de volumen de Windows), no la salida completa, así que los tonos de empezar, terminar y cancelar siempre se oyen y suenan al instante. Si una app ya estaba silenciada, se respeta. Si algo falla y queda una app silenciada sin grabación en curso, se le devuelve el sonido sola a los dos segundos; también al cerrar la app.
+
+**Panel renovado.** Nueva tipografía (Geist, incluida en la app para que funcione sin internet), íconos de línea en lugar de símbolos de texto, colores más sobrios y una tarjeta en Inicio que muestra los atajos de dictar y de comando como teclas. El saludo cambia según la hora. La pastilla y la tarjeta de Copiar usan la misma letra.
+
+**Arreglos.**
+- Los botones ✕ y ✓ de la pastilla responden al clic aunque Windows no le entregue el clic a la ventana (se reconocen también desde el gancho global del mouse). Antes había que usar Esc.
+
 ## 0.3.0
 
 **Modo local: transcribir sin internet.**

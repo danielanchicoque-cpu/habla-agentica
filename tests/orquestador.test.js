@@ -26,7 +26,7 @@ beforeEach(() => {
     palabras: [{ id: 'p', frase: 'Avalom', reemplazo: null }],
     snippets: [{ id: 's', frase: 'Claude Peligroso', texto: 'claude --dangerously-skip-permissions ' }],
   });
-  almacen.escribir('ajustes', { silenciarAudio: true, sonidos: true, micId: 'mic1', modeloVoz: 'whisper-large-v3-turbo', modeloPulido: 'openai/gpt-oss-120b' });
+  almacen.escribir('ajustes', { silenciarAudio: true, sonidos: true, micId: 'mic1', modeloVoz: 'whisper-large-v3-turbo', modeloPulido: 'openai/gpt-oss-120b', espacioFinal: false });
   pegados = [];
   llamadasPulir = [];
   llamadasTranscribir = 0;
@@ -73,6 +73,23 @@ describe('orquestador', () => {
     expect(h).toHaveLength(1);
     expect(h[0]).toMatchObject({ id: 'id1', estado: 'pulido', promptUsado: 'claude-ia', app: 'claude', crudo: 'eh hola avalom', pulido: 'Hola, Avalom.', duracionSeg: 3, palabras: 2 });
     expect(enviados).toEqual(expect.arrayContaining(['grabar:iniciar', 'restaurar', 'grabar:detener']));
+  });
+
+  it('sin campo de texto con el foco no pega: muestra el texto para copiar', async () => {
+    const copiar = [];
+    const o = crear({ sistema: { ...deps.sistema, campoEditable: async () => 'no' }, mostrarCopiar: (t) => copiar.push(t) });
+    await dictar(o);
+    expect(pegados).toEqual([]);
+    expect(copiar).toEqual(['Hola, Avalom.']);
+    expect(almacen.leer('historial', [])[0]).toMatchObject({ pulido: 'Hola, Avalom.' });
+  });
+
+  it('si no se sabe si hay campo de texto, pega como siempre', async () => {
+    const copiar = [];
+    const o = crear({ sistema: { ...deps.sistema, campoEditable: async () => 'desconocido' }, mostrarCopiar: (t) => copiar.push(t) });
+    await dictar(o);
+    expect(pegados).toEqual(['Hola, Avalom.']);
+    expect(copiar).toEqual([]);
   });
 
   it('si el pulido falla pega el texto crudo con diccionario', async () => {

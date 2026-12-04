@@ -1,17 +1,41 @@
+@font-face {
+  font-family: 'Geist';
+  src: url('../../../assets/fuentes/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+}
+
 html, body {
   margin: 0;
   height: 100%;
   background: transparent;
   overflow: hidden;
-  font-family: 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-family: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
   user-select: none;
 }
 
-body {
+/* El marco tiene siempre el tamaño de la pastilla horizontal (300 x 64).
+   Abajo llena la ventana; a los lados la ventana es vertical y el
+   marco se gira para que la pastilla quede pegada al borde de la pantalla. */
+#marco {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: flex-end;
   justify-content: center;
 }
+.lado-izquierda #marco, .lado-derecha #marco {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  width: 300px;
+  height: 64px;
+}
+/* El borde de abajo del marco queda contra el borde de la pantalla. */
+.lado-izquierda #marco { transform: translate(-50%, -50%) rotate(90deg); }
+.lado-derecha #marco { transform: translate(-50%, -50%) rotate(-90deg); }
+/* Los íconos de los botones se enderezan. */
+.lado-izquierda .boton svg { transform: rotate(-90deg); }
+.lado-derecha .boton svg { transform: rotate(90deg); }
 
 #pastilla {
   position: relative;
@@ -96,7 +120,7 @@ body {
 .cancelado #btn-deshacer, .cancelado #progreso { display: block; }
 .deshacer {
   border: 0; border-radius: 999px; padding: 3px 10px; cursor: pointer;
-  background: rgba(255, 255, 255, .12); color: #fff; font: 600 12px 'Segoe UI', sans-serif;
+  background: rgba(255, 255, 255, .12); color: #fff; font: 600 12px 'Geist', 'Segoe UI', sans-serif;
 }
 .deshacer:hover { background: rgba(255, 255, 255, .22); }
 #progreso {

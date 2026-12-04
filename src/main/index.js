@@ -17,7 +17,7 @@ const { crearOrquestador } = require('./orquestador');
 const { crearAprendiz } = require('./aprendizaje');
 const { crearActualizador } = require('./actualizador');
 const { crearMotorLocal } = require('./motorLocal');
-const { posicionPastilla, cursorSobrePastilla } = require('./posicionPastilla');
+const { posicionPastilla, rectTarjeta, ladoMasCercano, cursorSobrePastilla } = require('./posicionPastilla');
 const groq = require('./groq');
 
 const AJUSTES_POR_DEFECTO = {
@@ -62,15 +62,31 @@ if (!app.requestSingleInstanceLock()) {
 
 const TAM_PASTILLA = { ancho: 300, alto: 64 };
 
-function crearPastilla(almacen) {
-  const { ancho, alto } = TAM_PASTILLA;
+function calcularPosicion(almacen) {
   const guardada = almacen.leer('ajustes', {}).posicionPastilla;
-  const { x, y } = posicionPastilla(guardada, screen.getAllDisplays(), screen.getPrimaryDisplay(), TAM_PASTILLA);
+  return posicionPastilla(guardada, screen.getAllDisplays(), screen.getPrimaryDisplay(), TAM_PASTILLA);
+}
+
+// Lado actual de la pastilla (la tarjeta de Copiar se pone según el lado).
+let ladoActual = 'abajo';
+
+// Pone la ventana en su lado y le avisa a la pastilla para que se gire.
+function ubicarPastilla(almacen) {
+  if (!pastilla || pastilla.isDestroyed()) return;
+  const p = calcularPosicion(almacen);
+  ladoActual = p.lado;
+  pastilla.setBounds({ x: p.x, y: p.y, width: p.width, height: p.height });
+  pastilla.webContents.send('pastilla:lado', p.lado);
+}
+
+function crearPastilla(almacen) {
+  const p = calcularPosicion(almacen);
+  ladoActual = p.lado;
   pastilla = new BrowserWindow({
-    width: ancho,
-    height: alto,
-    x,
-    y,
+    width: p.width,
+    height: p.height,
+    x: p.x,
+    y: p.y,
     frame: false,
     transparent: true,
     resizable: false,
@@ -90,10 +106,50 @@ function crearPastilla(almacen) {
   // Deja pasar los clics a lo de abajo, pero sigue avisando el movimiento del
   // mouse para saber cuándo está sobre la pastilla.
   pastilla.setIgnoreMouseEvents(true, { forward: true });
-  pastilla.loadFile(path.join(__dirname, '..', 'renderer', 'pastilla', 'index.html'));
+  pastilla.loadFile(path.join(__dirname, '..', 'renderer', 'pastilla', 'index.html'), { query: { lado: p.lado } });
   pastilla.once('ready-to-show', () => pastilla.showInactive());
+  // Si se desconecta una pantalla o cambia la resolución, se vuelve a ubicar
+  // para que nunca quede por fuera de la pantalla.
+  for (const evento of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    screen.on(evento, () => setTimeout(() => ubicarPastilla(almacen), 300));
+  }
   pastilla.webContents.once('did-finish-load', () => prepararMic(almacen));
 }
+
+// Tarjeta con el dictado y un botón Copiar, para cuando no había un campo de
+// texto donde pegarlo. Se crea la primera vez que hace falta.
+const TAM_TARJETA = { ancho: 420, alto: 168 };
+let tarjeta = null;
+let textoTarjeta = '';
+function mostrarCopiar(texto) {
+  if (!pastilla || pastilla.isDestroyed()) return;
+  textoTarjeta = texto;
+  const ventana = pastilla.getBounds();
+  const area = screen.getDisplayMatching(ventana).workArea;
+  const r = rectTarjeta(ladoActual, ventana, area, TAM_TARJETA);
+  const enviar = () => { tarjeta.setBounds(r); tarjeta.showInactive(); tarjeta.webContents.send('copiar:mostrar', texto); };
+  if (tarjeta && !tarjeta.isDestroyed()) { enviar(); return; }
+  tarjeta = new BrowserWindow({
+    ...r,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    show: false,
+    webPreferences: { preload: path.join(__dirname, '..', 'preload', 'copiar.js'), contextIsolation: true, sandbox: true },
+  });
+  tarjeta.setAlwaysOnTop(true, 'screen-saver');
+  tarjeta.loadFile(path.join(__dirname, '..', 'renderer', 'copiar', 'index.html'));
+  tarjeta.webContents.once('did-finish-load', enviar);
+}
+function cerrarTarjeta() {
+  if (tarjeta && !tarjeta.isDestroyed()) tarjeta.hide();
+}
+ipcMain.on('copiar:copiar', () => clipboard.writeText(textoTarjeta));
+ipcMain.on('copiar:cerrar', cerrarTarjeta);
 
 // Deja el micrófono abierto y listo para que el dictado arranque al instante.
 function prepararMic(almacen) {
@@ -169,7 +225,7 @@ function crearBandeja() {
 }
 
 // Mouse sobre la pastilla y arrastre para cambiarla de lugar.
-function cablearRatonPastilla(almacen) {
+function cablearRatonPastilla(almacen, botonPastilla) {
   let arrastre = null;
   if (process.env.HABLA_DEBUG) ipcMain.on('pastilla:arrastrar', (_e, fase) => console.log('ARRASTRE', fase));
 
@@ -178,6 +234,30 @@ function cablearRatonPastilla(almacen) {
   let rect = null;
   let encima = false;
   ipcMain.on('pastilla:rect', (_e, r) => { rect = r; });
+
+  // Clic en ✕ / ✓ visto desde el gancho global del mouse. Windows no siempre
+  // le entrega el clic a una ventana transparente que deja pasar los clics
+  // (llega tarde el cambio, o se va a la ventana de abajo); así el botón
+  // responde igual. Cuenta solo si se presionó y se soltó sobre el mismo botón.
+  const botonBajoCursor = () => {
+    if (!rect || !rect.botones || !pastilla || pastilla.isDestroyed()) return null;
+    const c = screen.getCursorScreenPoint();
+    const v = pastilla.getBounds();
+    for (const [accion, b] of Object.entries(rect.botones)) {
+      if (b && b.width > 0 && c.x >= v.x + b.x - 2 && c.x <= v.x + b.x + b.width + 2
+        && c.y >= v.y + b.y - 2 && c.y <= v.y + b.y + b.height + 2) return accion;
+    }
+    return null;
+  };
+  let botonPresionado = null;
+  const { uIOhook } = require('uiohook-napi');
+  uIOhook.on('mousedown', (e) => { botonPresionado = e.button === 1 ? botonBajoCursor() : null; });
+  uIOhook.on('mouseup', (e) => {
+    if (e.button !== 1 || !botonPresionado) return;
+    const accion = botonBajoCursor() === botonPresionado ? botonPresionado : null;
+    botonPresionado = null;
+    if (accion) botonPastilla(accion);
+  });
   setInterval(() => {
     if (!pastilla || pastilla.isDestroyed() || arrastre) return;
     const ahora = cursorSobrePastilla(screen.getCursorScreenPoint(), pastilla.getBounds(), rect);
@@ -190,8 +270,8 @@ function cablearRatonPastilla(almacen) {
   ipcMain.on('pastilla:arrastrar', (_e, fase) => {
     if (fase === 'inicio' && !arrastre) {
       const cursor = screen.getCursorScreenPoint();
-      const [wx, wy] = pastilla.getPosition();
-      arrastre = { dx: cursor.x - wx, dy: cursor.y - wy, inicio: Date.now(), x: wx, y: wy };
+      const b = pastilla.getBounds();
+      arrastre = { dx: cursor.x - b.x, dy: cursor.y - b.y, inicio: Date.now(), x: b.x, y: b.y, width: b.width, height: b.height };
       pastilla.setIgnoreMouseEvents(false);
       arrastre.timer = setInterval(() => {
         const c = screen.getCursorScreenPoint();
@@ -202,7 +282,7 @@ function cablearRatonPastilla(almacen) {
         // ventana se iba corriendo hacia abajo aunque el mouse estuviera quieto.
         if (x !== arrastre.x || y !== arrastre.y) {
           arrastre.x = x; arrastre.y = y;
-          pastilla.setBounds({ x, y, width: TAM_PASTILLA.ancho, height: TAM_PASTILLA.alto });
+          pastilla.setBounds({ x, y, width: arrastre.width, height: arrastre.height });
         }
         if (Date.now() - arrastre.inicio > 15000) terminar(); // por si se perdió el "soltar"
       }, 16);
@@ -211,12 +291,19 @@ function cablearRatonPastilla(almacen) {
     // Chromium a veces inventa un mouseup y cortaría el arrastre.
   });
   require('uiohook-napi').uIOhook.on('mouseup', (e) => { if (e.button === 1 && arrastre) terminar(); });
+  // Al soltar, la pastilla salta al borde más cercano al cursor (abajo,
+  // izquierda o derecha) de la pantalla donde se soltó.
   function terminar() {
     clearInterval(arrastre.timer);
-    const { x, y } = arrastre; // la posición pedida, no la redondeada por Windows
     arrastre = null;
+    const cursor = screen.getCursorScreenPoint();
+    const pantalla = screen.getDisplayNearestPoint(cursor);
+    const lado = ladoMasCercano(cursor, pantalla.workArea);
     const ajustes = almacen.leer('ajustes', {});
-    almacen.escribir('ajustes', { ...ajustes, posicionPastilla: { x, y } });
+    almacen.escribir('ajustes', { ...ajustes, posicionPastilla: { lado, pantalla: pantalla.id } });
+    ubicarPastilla(almacen);
+    encima = false; // que el revisor de cursor recalcule si sigue encima
+    pastilla.setIgnoreMouseEvents(true, { forward: true });
   }
 }
 
@@ -330,6 +417,7 @@ async function arrancar() {
     pegador,
     pastilla: { enviar: (canal, ...args) => pastilla && !pastilla.isDestroyed() && pastilla.webContents.send(canal, ...args) },
     groq,
+    mostrarCopiar,
   });
   orquestador.on('estado', (estado, texto) => {
     pastilla.webContents.send('estado', estado, texto);
@@ -338,17 +426,31 @@ async function arrancar() {
     if (estado === 'error' && (texto === 'Instala el modo local en Ajustes' || texto === 'El motor local no pudo arrancar')) abrirPanel('ajustes');
   });
   hayGrabacion = () => orquestador.grabando();
+  // Red de seguridad: si no hay grabación y quedaron apps silenciadas (un
+  // "soltar" perdido, un ayudante que respondió tarde…), se les devuelve el sonido.
+  setInterval(() => {
+    if (!orquestador.grabando() && sistema.haySilenciados()) sistema.restaurarAudio();
+  }, 2000);
   orquestador.limpiarAudiosViejos();
 
   ipcMain.on('grabar:audio', (_e, buf, duracionSeg, nivelMax) => orquestador.recibirAudio(Buffer.from(buf), duracionSeg, nivelMax));
   ipcMain.on('grabar:error', (_e, tipo) => orquestador.errorGrabacion(tipo));
-  ipcMain.on('grabar:iniciada', () => orquestador.grabacionIniciada());
+  ipcMain.on('grabar:iniciada', () => { cerrarTarjeta(); orquestador.grabacionIniciada(); });
   ipcMain.on('grabar:deshacer', (_e, buf, duracionSeg, nivelMax) => orquestador.deshacerCancelacion(Buffer.from(buf), duracionSeg, nivelMax));
   // Botones ✓ y ✕ de la pastilla: además, los atajos vuelven a reposo
   // (por si estaban en manos libres).
-  ipcMain.on('pastilla:detener', () => { detectores.forEach((d) => d.reiniciar()); orquestador.detener(); });
-  ipcMain.on('pastilla:cancelar', () => { detectores.forEach((d) => d.reiniciar()); orquestador.cancelar(); });
-  cablearRatonPastilla(almacen);
+  // El clic puede llegar dos veces (por la ventana y por el gancho global del
+  // mouse): solo cuenta una vez.
+  let ultimoBoton = 0;
+  const botonPastilla = (accion) => {
+    if (Date.now() - ultimoBoton < 600) return;
+    ultimoBoton = Date.now();
+    detectores.forEach((d) => d.reiniciar());
+    if (accion === 'cancelar') orquestador.cancelar(); else orquestador.detener();
+  };
+  ipcMain.on('pastilla:detener', () => botonPastilla('detener'));
+  ipcMain.on('pastilla:cancelar', () => botonPastilla('cancelar'));
+  cablearRatonPastilla(almacen, botonPastilla);
 
   if (PROBAR_PASTILLA) {
     pastilla.webContents.on('console-message', (e) => console.log('PASTILLA:', e.message));
@@ -443,7 +545,15 @@ app.on('render-process-gone', (_e, wc, detalles) => {
 app.on('child-process-gone', (_e, detalles) => console.error('Proceso caído:', JSON.stringify(detalles)));
 
 app.on('window-all-closed', () => { /* sigue viva en la bandeja */ });
-app.on('will-quit', () => {
+let saliendo = false;
+app.on('will-quit', (e) => {
+  // Antes de salir, devuelve el sonido a las apps que se hayan silenciado.
+  if (sistema && sistema.haySilenciados() && !saliendo) {
+    saliendo = true;
+    e.preventDefault();
+    Promise.race([sistema.restaurarAudio(), new Promise((r) => setTimeout(r, 1500))]).finally(() => app.quit());
+    return;
+  }
   if (teclado) teclado.detener();
   if (motorLocal) motorLocal.detener();
   if (sistema) sistema.cerrar();

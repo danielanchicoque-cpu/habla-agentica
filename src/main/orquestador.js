@@ -57,6 +57,8 @@ function contarPalabras(t) {
 
 function crearOrquestador(deps) {
   const { almacen, dirAudios, generarId, ahora, secretos, sistema, pegador, pastilla, groq, aprendiz, motorLocal, aWav } = deps;
+  // Muestra el texto con un botón Copiar cuando no hay dónde pegarlo.
+  const mostrarCopiar = deps.mostrarCopiar || null;
   const oyentes = [];
   let grabacion = null; // { modo, proceso: Promise<string>, seleccion: Promise<string>|null }
   let esperandoAudio = null;
@@ -109,11 +111,9 @@ function crearOrquestador(deps) {
     // Se marca de inmediato: el audio puede llegar antes de que termine
     // la restauración del sonido.
     esperandoAudio = g;
-    // Si el sistema está silenciado, el tono se toca después de restaurar
-    // el audio; si no, no se oiría.
-    pastilla.enviar('grabar:detener', { tono: !g.silenciado });
+    // Solo se silencian las demás apps, no esta: el tono suena de inmediato.
+    pastilla.enviar('grabar:detener', { tono: true });
     const restaurado = sistema.restaurarAudio();
-    if (g.silenciado) restaurado.then(() => pastilla.enviar('tono', 'detener'));
     // En modo comando la selección se copia al soltar el atajo: copiarla con
     // Alt+Win presionadas mandaría otra combinación.
     if (g.modo === 'comando') {
@@ -131,10 +131,8 @@ function crearOrquestador(deps) {
     if (g && !silencioso) cancelada = { g, hasta: ahora().getTime() + VENTANA_DESHACER_MS };
     grabacion = null;
     esperandoAudio = null;
-    const tonoDespues = !!(g && g.silenciado && !silencioso);
-    pastilla.enviar('grabar:cancelar', { tono: !!g && !silencioso && !tonoDespues, silencioso });
+    pastilla.enviar('grabar:cancelar', { tono: !!g && !silencioso, silencioso });
     await sistema.restaurarAudio();
-    if (tonoDespues) pastilla.enviar('tono', 'cancelar');
   }
 
   function errorGrabacion(tipo) {
@@ -294,6 +292,13 @@ function crearOrquestador(deps) {
     // Se guarda antes de pegar: si el portapapeles falla, el texto no se pierde.
     const entrada = { ...base, crudo, pulido, palabras: contarPalabras(pulido), promptUsado, estado, tiempos, motor: motorUsado };
     guardarEntrada(entrada);
+    // Sin un campo de texto con el foco (p. ej. el escritorio), Ctrl+V no
+    // haría nada: se muestra el texto para copiarlo.
+    if (pegar && mostrarCopiar && sistema.campoEditable && (await sistema.campoEditable()) === 'no') {
+      mostrarCopiar(pulido);
+      emitir('reposo');
+      return;
+    }
     if (pegar) {
       try {
         const t2 = Date.now();

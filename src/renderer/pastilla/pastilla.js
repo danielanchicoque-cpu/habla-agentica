@@ -27,14 +27,31 @@ function pintarClase() {
 
 // Main necesita saber dónde está la pastilla dentro de la ventana para
 // detectar el mouse encima (la ventana deja pasar los clics el resto del tiempo).
-function informarRect() {
-  requestAnimationFrame(() => {
-    const r = elPastilla.getBoundingClientRect();
-    window.pastilla.enviar('pastilla:rect', { x: r.x, y: r.y, width: r.width, height: r.height });
-  });
+// También van los botones ✕ y ✓ (ancho 0 si no se ven), para que main
+// reconozca el clic aunque Windows no se lo entregue a la ventana.
+const caja = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+const btnCancelar = document.getElementById('btn-cancelar');
+const btnTerminar = document.getElementById('btn-terminar');
+function enviarRect() {
+  window.pastilla.enviar('pastilla:rect', { ...caja(elPastilla), botones: { cancelar: caja(btnCancelar), detener: caja(btnTerminar) } });
 }
+function informarRect() {
+  enviarRect();
+  requestAnimationFrame(enviarRect);
+  setTimeout(enviarRect, 250); // por si una animación se cortó sin avisar
+}
+// Mientras la pastilla cambia de tamaño (animación incluida) se va avisando.
+new ResizeObserver(enviarRect).observe(elPastilla);
 elPastilla.addEventListener('transitionend', informarRect);
+elPastilla.addEventListener('transitioncancel', informarRect);
 window.addEventListener('load', informarRect);
+
+// Lado de la pantalla donde está la pastilla: en los lados se ve vertical.
+function ponerLado(lado) {
+  document.body.className = `lado-${lado || 'abajo'}`;
+  informarRect();
+}
+ponerLado(new URLSearchParams(location.search).get('lado'));
 
 function ponerEstado(estado, texto) {
   clearTimeout(timerMensaje);
@@ -280,11 +297,11 @@ function terminar(cancelar, { tono: conTono = true, silencioso = false } = {}) {
 }
 
 // ---------- botones ----------
-document.getElementById('btn-cancelar').addEventListener('click', (e) => {
+btnCancelar.addEventListener('click', (e) => {
   e.stopPropagation();
   window.pastilla.enviar('pastilla:cancelar');
 });
-document.getElementById('btn-terminar').addEventListener('click', (e) => {
+btnTerminar.addEventListener('click', (e) => {
   e.stopPropagation();
   window.pastilla.enviar('pastilla:detener');
 });
@@ -318,6 +335,7 @@ window.addEventListener('mouseup', () => {
 });
 
 // ---------- mensajes de main ----------
+window.pastilla.on('pastilla:lado', ponerLado);
 window.pastilla.on('grabar:iniciar', (opciones) => iniciar(opciones || {}));
 window.pastilla.on('grabar:detener', (op) => terminar(false, op || {}));
 window.pastilla.on('grabar:cancelar', (op) => terminar(true, op || {}));

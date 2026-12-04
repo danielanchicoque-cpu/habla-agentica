@@ -12,6 +12,9 @@ TECLAS['3666'] = 'Insert'; TECLAS['70'] = 'Bloq Despl'; TECLAS['3653'] = 'Pausa'
 // (es AltGr, para @), Bloq Mayús, Shift ni Ctrl izq (se usan a cada rato).
 const TECLAS_SOLAS = new Set([3613, 3666, 70, 3653]);
 const nombreAtajo =(codigos) => (codigos || []).map((c) => TECLAS[c] || `Tecla ${c}`).join(' + ');
+// El atajo dibujado como teclas: [Ctrl der] + [Shift der]
+const teclas = (codigos) => el('span', { class: 'teclas' },
+  (codigos || []).map((c, i) => [i ? el('span', { class: 'mas' }, '+') : null, el('kbd', {}, TECLAS[c] || `Tecla ${c}`)]));
 
 // ---------- utilidades ----------
 function el(tag, attrs = {}, ...hijos) {
@@ -139,7 +142,7 @@ async function refrescarLateral() {
   const soloLocal = ajustes.motorVoz === 'local' && local.instalado;
   chip.className = `chip-estado ${estadoKey === 'ok' || soloLocal ? 'ok' : estadoKey}`;
   chip.textContent = estadoKey === 'ok' || soloLocal ? 'Lista para dictar' : 'Falta la key de Groq';
-  document.getElementById('atajo-lateral').textContent = nombreAtajo(ajustes.atajoDictado);
+  poner(document.getElementById('atajo-lateral'), teclas(ajustes.atajoDictado));
 }
 
 function tarjetaActualizacion() {
@@ -258,19 +261,33 @@ function tarjetaModoLocal() {
 }
 
 // ---------- Inicio ----------
+function saludo() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Buenas noches' : h < 12 ? 'Buenos días' : h < 19 ? 'Buenas tardes' : 'Buenas noches';
+}
+
 async function verInicio() {
   const [s, ajustes] = await Promise.all([api.stats(), api.leerAjustes()]);
   contenido.append(
-    cabecera('Hola 👋', 'Tu voz, pulida y pegada donde estés.'),
+    cabecera(saludo(), 'Tu voz, pulida y pegada donde estés.'),
     el('div', { class: 'metricas' },
       el('div', { class: 'metrica' }, el('b', {}, numero(s.palabrasHoy)), el('span', {}, 'palabras hoy')),
       el('div', { class: 'metrica' }, el('b', {}, `${s.racha} ${s.racha === 1 ? 'día' : 'días'}`), el('span', {}, 'de racha')),
       el('div', { class: 'metrica' }, el('b', {}, numero(s.ppm)), el('span', {}, 'palabras por minuto'))),
-    el('div', { class: 'tarjeta destacada' },
-      el('h2', {}, 'Cómo dictar'),
-      el('p', { class: 'sub' }, 'Mantén ', el('kbd', {}, nombreAtajo(ajustes.atajoDictado)), ' mientras hablas y suelta para pegar. ',
-        'Doble toque para dejarlo grabando (manos libres). ', el('kbd', {}, 'Esc'), ' cancela.'),
-      el('p', { class: 'sub' }, 'Modo comando: selecciona un texto, mantén ', el('kbd', {}, nombreAtajo(ajustes.atajoComando)), ' y di qué hacer con él ("hazlo más formal").')),
+    el('div', { class: 'tarjeta destacada como-dictar' },
+      el('div', { class: 'modo' },
+        el('h2', {}, 'Dictar'),
+        teclas(ajustes.atajoDictado),
+        el('ul', { class: 'pasos' },
+          el('li', {}, icono('hand-finger'), el('span', {}, el('b', {}, 'Mantén'), ' mientras hablas y suelta para pegar')),
+          el('li', {}, icono('hand-click'), el('span', {}, el('b', {}, 'Doble toque'), ' para manos libres')),
+          el('li', {}, icono('x'), el('span', {}, el('kbd', {}, 'Esc'), ' cancela')))),
+      el('div', { class: 'modo' },
+        el('h2', {}, 'Comando'),
+        teclas(ajustes.atajoComando),
+        el('ul', { class: 'pasos' },
+          el('li', {}, icono('keyboard'), el('span', {}, el('b', {}, 'Selecciona un texto'), ', mantén y di qué hacer con él')),
+          el('li', {}, icono('sparkles'), el('span', {}, '"Hazlo más formal", "tradúcelo al inglés"…'))))),
     el('div', { class: 'tarjeta' },
       el('div', { class: 'fila entre' }, el('h2', {}, 'Últimos dictados'), el('button', { class: 'btn chico', onclick: () => ir('historial') }, 'Ver todo')),
       s.ultimos.length

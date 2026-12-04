@@ -1,5 +1,18 @@
 # Cambios
 
+## Sin publicar
+
+**La pastilla tiene tres lugares fijos.** Abajo, a la izquierda o a la derecha, siempre centrada en ese borde. Arrástrala y suéltala: si la sueltas cerca de un costado va a ese lado (vertical); si no, abajo. Ya no se guarda en coordenadas: si cambias de pantalla o de resolución vuelve a ubicarse sola y no se puede perder fuera de la pantalla. Quien la tenía perdida la verá otra vez abajo al centro.
+
+**Si no hay dónde pegar, te deja copiarlo.** Si dictas sin un campo de texto activo (por ejemplo, con el escritorio enfocado), aparece una tarjeta junto a la pastilla con el texto y un botón **Copiar**. Ante la duda la app pega como siempre; la tarjeta solo sale cuando está claro que no hay campo.
+
+**Silenciar ya no apaga la app.** Al grabar se silencian las demás apps una por una (como el mezclador de volumen de Windows), no la salida completa, así que los tonos de empezar, terminar y cancelar siempre se oyen y suenan al instante. Si una app ya estaba silenciada, se respeta. Si algo falla y queda una app silenciada sin grabación en curso, se le devuelve el sonido sola a los dos segundos; también al cerrar la app.
+
+**Panel renovado.** Nueva tipografía (Geist, incluida en la app para que funcione sin internet), íconos de línea en lugar de símbolos de texto, colores más sobrios y una tarjeta en Inicio que muestra los atajos de dictar y de comando como teclas. El saludo cambia según la hora. La pastilla y la tarjeta de Copiar usan la misma letra.
+
+**Arreglos.**
+- Los botones ✕ y ✓ de la pastilla responden al clic aunque Windows no le entregue el clic a la ventana (se reconocen también desde el gancho global del mouse).
+
 ## 0.3.0
 
 **Modo local: transcribir sin internet.**

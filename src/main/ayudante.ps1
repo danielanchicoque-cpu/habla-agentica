@@ -1,8 +1,9 @@
 # Ayudante de Habla Agéntica: un proceso persistente que responde peticiones
 # JSON (una por línea) por stdin/stdout.
 #   {"id":1,"cmd":"proceso"}   -> nombre del proceso de la ventana activa
-#   {"id":2,"cmd":"silenciar","excluir":"HablaAgentica"} -> silencia las demás apps; devuelve los PID silenciados
-#   {"id":3,"cmd":"restaurar","pids":[123]} -> quita el silencio a esos PID (y a los que recuerde)
+#   {"id":2,"cmd":"silenciar","excluir":"HablaAgentica","nivel":0.15} -> baja (o con nivel 0 silencia) las demás apps; devuelve una línea por app
+#   {"id":3,"cmd":"restaurar","items":["123|chrome|v|1|0.15"]} -> deshace lo que se hizo a esas apps (y a las que recuerde)
+#   {"id":4,"cmd":"recuperar","items":[...]} -> igual, pero por nombre de proceso (tras un cierre inesperado)
 #   {"id":4,"cmd":"teclas","codigos":[54,3613]} -> cuáles de esas teclas están presionadas
 #   {"id":5,"cmd":"texto"}     -> texto del campo con el foco (null si no se puede leer)
 #   {"id":6,"cmd":"editable"}  -> 'si' | 'no' | 'desconocido': ¿hay un campo de texto con el foco?
@@ -169,33 +170,80 @@ public static class HablaAudio {
         }
     }
 
-    // Silencia las sesiones que suenan ahora, excepto las del proceso
-    // `excluir`. Devuelve los PID que silenció (los que ya estaban
-    // silenciados se dejan quietos para no "desilenciarlos" después).
-    public static uint[] Silenciar(string excluir) {
-        var silenciados = new System.Collections.Generic.HashSet<uint>();
-        Guid ctx = Guid.Empty;
-        PorCadaSesion((pid, vol) => {
-            if (!String.IsNullOrEmpty(excluir) && String.Equals(NombreProceso(pid), excluir, StringComparison.OrdinalIgnoreCase)) return;
-            bool m;
-            if (vol.GetMute(out m) != 0 || m) return;
-            if (vol.SetMute(true, ref ctx) == 0) silenciados.Add(pid);
-        });
-        var r = new uint[silenciados.Count];
-        silenciados.CopyTo(r);
+    static string Num(float v) { return v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture); }
+    static float Leer(string s) {
+        float f;
+        return float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) ? f : 1f;
+    }
+
+    // Lo que se le hizo a cada app, para poder deshacerlo.
+    sealed class Hecho { public uint Pid; public string Nombre; public char Modo; public float Orig; public float Aplic; }
+
+    static System.Collections.Generic.List<Hecho> Parsear(string[] lineas) {
+        var r = new System.Collections.Generic.List<Hecho>();
+        foreach (var l in lineas) {
+            var p = (l ?? "").Split('|');
+            uint pid;
+            if (p.Length < 5 || !uint.TryParse(p[0], out pid)) continue;
+            r.Add(new Hecho { Pid = pid, Nombre = p[1], Modo = p[2] == "m" ? 'm' : 'v', Orig = Leer(p[3]), Aplic = Leer(p[4]) });
+        }
         return r;
     }
 
-    public static void Restaurar(uint[] pids) {
-        var lista = new System.Collections.Generic.HashSet<uint>(pids);
+    // Baja o silencia las demás apps (todas menos `excluir`). nivel <= 0: las
+    // silencia; 0 < nivel < 1: baja su volumen a esa fracción del que tenían.
+    // Devuelve una línea por app afectada para poder deshacerlo:
+    //   "pid|nombre|m|0|0"                  (silenciada)
+    //   "pid|nombre|v|original|aplicado"    (volumen)
+    // Lo que ya estaba silenciado (o en volumen 0) se deja quieto.
+    public static string[] Bajar(string excluir, float nivel) {
+        var res = new System.Collections.Generic.List<string>();
         Guid ctx = Guid.Empty;
-        PorCadaSesion((pid, vol) => { if (lista.Contains(pid)) vol.SetMute(false, ref ctx); });
+        PorCadaSesion((pid, vol) => {
+            string nombre = NombreProceso(pid);
+            if (!String.IsNullOrEmpty(excluir) && String.Equals(nombre, excluir, StringComparison.OrdinalIgnoreCase)) return;
+            bool m;
+            if (vol.GetMute(out m) != 0 || m) return;
+            if (nivel <= 0f) {
+                if (vol.SetMute(true, ref ctx) == 0) res.Add(pid + "|" + nombre + "|m|0|0");
+                return;
+            }
+            float v;
+            if (vol.GetMasterVolume(out v) != 0 || v <= 0.001f) return;
+            float nuevo = v * nivel;
+            if (vol.SetMasterVolume(nuevo, ref ctx) == 0) res.Add(pid + "|" + nombre + "|v|" + Num(v) + "|" + Num(nuevo));
+        });
+        return res.ToArray();
+    }
+
+    // Deshace lo de una app. `porNombre`: tras un cierre inesperado el PID ya
+    // no sirve, se busca por el nombre del proceso. Si el usuario cambió el
+    // volumen mientras tanto, no se le pisa.
+    static void Deshacer(System.Collections.Generic.List<Hecho> hechos, uint pid, string nombre, ISimpleAudioVolume vol) {
+        Guid ctx = Guid.Empty;
+        foreach (var h in hechos) {
+            bool coincide = nombre == null ? h.Pid == pid : String.Equals(h.Nombre, nombre, StringComparison.OrdinalIgnoreCase);
+            if (!coincide) continue;
+            if (h.Modo == 'm') { vol.SetMute(false, ref ctx); return; }
+            float v;
+            if (vol.GetMasterVolume(out v) == 0 && Math.Abs(v - h.Aplic) < 0.02f) { vol.SetMasterVolume(h.Orig, ref ctx); return; }
+        }
+    }
+
+    public static void Restaurar(string[] lineas) {
+        var hechos = Parsear(lineas);
+        PorCadaSesion((pid, vol) => Deshacer(hechos, pid, null, vol));
+    }
+
+    public static void Recuperar(string[] lineas) {
+        var hechos = Parsear(lineas);
+        PorCadaSesion((pid, vol) => Deshacer(hechos, pid, NombreProceso(pid), vol));
     }
 }
 '@
 
-# PID silenciados por este ayudante, por si main no alcanzó a recibirlos.
-$silenciados = New-Object 'System.Collections.Generic.HashSet[uint32]'
+# Lo que este ayudante bajó o silenció, por si main no alcanzó a recibirlo.
+$silenciados = New-Object 'System.Collections.Generic.List[string]'
 $uiaCargado = $false
 $MAX_TEXTO = 20000
 
@@ -248,8 +296,11 @@ function Leer-TextoEnfocado {
     return $texto
 }
 
+try {
 while ($true) {
-    $linea = [Console]::In.ReadLine()
+    # Si la app muere de golpe, la tubería se rompe y ReadLine puede lanzar un
+    # error en lugar de devolver null: se trata igual que el fin de la entrada.
+    try { $linea = [Console]::In.ReadLine() } catch { $linea = $null }
     if ($null -eq $linea) { break }
     if ($linea.Trim() -eq '') { continue }
     $id = $null
@@ -266,16 +317,23 @@ while ($true) {
                 $valor = @([HablaTeclado]::Abajo([int[]]@($peticion.codigos)))
             }
             'silenciar' {
-                $pids = [HablaAudio]::Silenciar([string]$peticion.excluir)
-                foreach ($p in $pids) { [void]$silenciados.Add($p) }
-                $valor = @($pids)
+                # nivel: 0 silencia; entre 0 y 1 baja el volumen a esa fracción.
+                $nivel = 0.0
+                if ($null -ne $peticion.nivel) { $nivel = [double]$peticion.nivel }
+                $items = [HablaAudio]::Bajar([string]$peticion.excluir, [single]$nivel)
+                foreach ($i in $items) { $silenciados.Add($i) }
+                $valor = @($items)
             }
             'restaurar' {
-                foreach ($p in @($peticion.pids)) { if ($null -ne $p) { [void]$silenciados.Add([uint32]$p) } }
-                $todos = New-Object 'uint32[]' $silenciados.Count
-                $silenciados.CopyTo($todos)
+                foreach ($i in @($peticion.items)) { if ($i) { $silenciados.Add([string]$i) } }
+                $todos = $silenciados.ToArray()
                 $silenciados.Clear()
                 if ($todos.Length -gt 0) { [HablaAudio]::Restaurar($todos) }
+            }
+            'recuperar' {
+                # Tras un cierre inesperado de la app anterior: se busca por nombre de proceso.
+                $lineas = @(@($peticion.items) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+                if ($lineas.Length -gt 0) { [HablaAudio]::Recuperar([string[]]$lineas) }
             }
             'texto' {
                 $valor = Leer-TextoEnfocado
@@ -297,4 +355,14 @@ while ($true) {
     }
     [Console]::Out.WriteLine(($respuesta | ConvertTo-Json -Compress))
     [Console]::Out.Flush()
+}
+
+} finally {
+    # Se cortó la conexión (por ejemplo, la app se cerró a la fuerza): antes de
+    # salir se devuelve el sonido a lo que se haya bajado, porque Windows
+    # recuerda el volumen de cada app y quedarían calladas incluso al reabrirlas.
+    # Está en `finally` para que corra aunque algo lance un error.
+    if ($silenciados.Count -gt 0) {
+        try { [HablaAudio]::Restaurar($silenciados.ToArray()) } catch { }
+    }
 }

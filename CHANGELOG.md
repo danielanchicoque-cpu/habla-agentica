@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.4.0
 
 **Dos atajos nuevos (opcionales, se eligen en Ajustes → Atajos).**
 - **Dictar y pegar traducido:** hablas en español y se pega en inglés (o portugués, francés, italiano o alemán; se elige en Ajustes).
@@ -30,12 +30,15 @@ Varias de estas ideas vienen de [OpenWhispr](https://github.com/OpenWhispr/openw
 
 **Si no hay dónde pegar, te deja copiarlo.** Si dictas sin un campo de texto activo (por ejemplo, con el escritorio enfocado), aparece una tarjeta junto a la pastilla con el texto y un botón **Copiar**. Ante la duda la app pega como siempre; la tarjeta solo sale cuando está claro que no hay campo.
 
-**Silenciar ya no apaga la app.** Al grabar se silencian las demás apps una por una (como el mezclador de volumen de Windows), no la salida completa, así que los tonos de empezar, terminar y cancelar siempre se oyen y suenan al instante. Si una app ya estaba silenciada, se respeta. Si algo falla y queda una app silenciada sin grabación en curso, se le devuelve el sonido sola a los dos segundos; también al cerrar la app.
+**El sonido de las demás apps ya no se corta del todo, y los tonos siempre se oyen.** Mientras dictas, la app solo toca el sonido de las otras apps, una por una (como el mezclador de volumen de Windows); nunca el suyo ni la salida completa del equipo. Así los tonos de empezar, terminar, cancelar y manos libres suenan siempre y al instante. Por defecto **baja el volumen de las demás apps al 15 %** en lugar de silenciarlas; en **Ajustes → Comportamiento** puedes elegir silenciarlas por completo o no tocarlas. Si una app ya estaba silenciada, se respeta; si cambias su volumen mientras dictas, no se pisa. Si algo falla y queda una app sin su sonido sin grabación en curso, se le devuelve sola a los dos segundos, y también al cerrar la app.
+
+**Si la app se cierra a la fuerza, no deja apps calladas.** Windows recuerda el volumen de cada app (incluso al reabrirla), así que un cierre a mitad de un dictado podía dejarlas bajas o mudas para siempre. Ahora la app anota en disco lo que bajó y, al volver a abrirse, se lo devuelve a esas apps por el nombre del programa.
 
 **Panel renovado.** Nueva tipografía (Geist, incluida en la app para que funcione sin internet), íconos de línea en lugar de símbolos de texto, colores más sobrios y una tarjeta en Inicio que muestra los atajos de dictar y de comando como teclas. El saludo cambia según la hora. La pastilla y la tarjeta de Copiar usan la misma letra.
 
 **Arreglos.**
 - Los botones ✕ y ✓ de la pastilla responden al clic aunque Windows no le entregue el clic a la ventana (se reconocen también desde el gancho global del mouse). Antes había que usar Esc.
+- Con la pastilla a la derecha, los botones salían al revés que a la izquierda (✓ arriba, ✕ abajo), y era fácil cancelar un dictado queriendo terminarlo. Ahora ✕ queda siempre arriba y ✓ abajo, en los dos lados.
 
 ## 0.3.0
 

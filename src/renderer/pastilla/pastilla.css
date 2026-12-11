@@ -36,6 +36,10 @@ html, body {
 /* Los íconos de los botones se enderezan. */
 .lado-izquierda .boton svg { transform: rotate(-90deg); }
 .lado-derecha .boton svg { transform: rotate(90deg); }
+/* A la derecha el marco gira al revés (para que la pastilla quede contra el
+   borde de la pantalla) y ✕ ✓ saldrían invertidos: se invierte el orden
+   interno para que ✕ quede arriba y ✓ abajo en los dos lados. */
+.lado-derecha #pastilla { flex-direction: row-reverse; }
 
 #pastilla {
   position: relative;

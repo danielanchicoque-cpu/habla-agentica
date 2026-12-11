@@ -145,6 +145,18 @@ async function refrescarLateral() {
   poner(document.getElementById('atajo-lateral'), teclas(ajustes.atajoDictado));
 }
 
+// Qué pasa con el sonido de las demás apps mientras dictas. Los tonos de la
+// app siempre se oyen: solo se toca el sonido de las otras.
+function selectorAudio(ajustes, guardar) {
+  const s = el('select', { onchange: (e) => guardar({ audioAlDictar: e.target.value, silenciarAudio: e.target.value !== 'nada' }) },
+    el('option', { value: 'bajar' }, 'Bajar su volumen (queda al 15 %)'),
+    el('option', { value: 'silenciar' }, 'Silenciarlas por completo'),
+    el('option', { value: 'nada' }, 'No tocarlas'));
+  s.value = ['bajar', 'silenciar', 'nada'].includes(ajustes.audioAlDictar) ? ajustes.audioAlDictar : (ajustes.silenciarAudio === false ? 'nada' : 'bajar');
+  return el('label', { class: 'campo', style: 'margin:0 0 14px' },
+    el('span', {}, 'Sonido de las demás apps mientras dictas (música, videos…)'), s);
+}
+
 function tarjetaActualizacion() {
   const estado = el('p', { class: 'sub', style: 'margin:0 0 12px' });
   const boton = el('button', { class: 'btn' }, 'Buscar actualizaciones');
@@ -796,7 +808,7 @@ async function verAjustes() {
       })()),
     el('div', { class: 'tarjeta' },
       el('h2', {}, 'Comportamiento'),
-      interruptor('Silenciar el audio mientras dictas', 'Pausa la música o videos para que no se cuelen.', ajustes.silenciarAudio, (v) => guardar({ silenciarAudio: v })),
+      selectorAudio(ajustes, guardar),
       interruptor('Micrófono siempre listo', 'El dictado empieza al instante. El micrófono queda abierto (Windows muestra su ícono), pero solo se graba mientras usas el atajo. Si usas audífonos Bluetooth, apágalo: con el micrófono abierto suenan peor.', ajustes.micListo !== false, (v) => guardar({ micListo: v })),
       interruptor('Aprender de mis correcciones', 'Si corriges una palabra después de que la app pega, la aprende y la agrega al diccionario. Para esto lee el texto del campo donde pegó durante un minuto; no guarda ni envía ese texto a ninguna parte, y no mira campos de contraseña.', ajustes.aprenderCorrecciones !== false, (v) => guardar({ aprenderCorrecciones: v })),
       interruptor('Sonidos al empezar y terminar', null, ajustes.sonidos, (v) => guardar({ sonidos: v })),

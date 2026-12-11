@@ -36,6 +36,15 @@ const esAlucinacion = (texto) => ALUCINACIONES.includes(normalizar(texto).replac
 const ERRORES_DE_RED = ['red', 'timeout', 'servidor'];
 const errorTipo = (tipo, mensaje) => Object.assign(new Error(mensaje), { tipo });
 
+// Qué hacer con el sonido de las demás apps mientras se dicta:
+// 'bajar' (queda al 15 %), 'silenciar' o 'nada'. Antes solo existía el
+// interruptor `silenciarAudio`; si no hay elección nueva, se respeta.
+const NIVEL_AL_BAJAR = 0.15;
+function modoAudio(ajustes) {
+  if (['bajar', 'silenciar', 'nada'].includes(ajustes.audioAlDictar)) return ajustes.audioAlDictar;
+  return ajustes.silenciarAudio === false ? 'nada' : 'bajar';
+}
+
 const MENSAJES = {
   key: 'Revisa tu key de Groq',
   'sin-instalar': 'Instala el modo local en Ajustes',
@@ -107,7 +116,8 @@ function crearOrquestador(deps) {
     // La ventana donde empezó el dictado: se vuelve a activar antes de pegar,
     // por si el usuario cambió de ventana mientras se procesaba.
     const ventana = sistema.ventanaActiva ? sistema.ventanaActiva() : Promise.resolve('');
-    grabacion = { modo, proceso: sistema.procesoActivo(), ventana, seleccion: null, silenciar: !!a.silenciarAudio };
+    const audio = modoAudio(a);
+    grabacion = { modo, proceso: sistema.procesoActivo(), ventana, seleccion: null, silenciar: audio !== 'nada', nivelAudio: audio === 'bajar' ? NIVEL_AL_BAJAR : 0 };
     pastilla.enviar('grabar:iniciar', { deviceId: a.micId || null, sonidos: a.sonidos !== false, micListo: a.micListo !== false });
   }
 
@@ -117,7 +127,7 @@ function crearOrquestador(deps) {
     const g = grabacion;
     if (!g || !g.silenciar) return;
     setTimeout(() => {
-      if (grabacion === g) { g.silenciado = true; sistema.silenciar(); }
+      if (grabacion === g) { g.silenciado = true; sistema.silenciar(g.nivelAudio); }
     }, ESPERA_SILENCIAR_MS);
   }
 

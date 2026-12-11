@@ -1,4 +1,5 @@
 // Wrapper del ayudante PowerShell (ventana activa, teclas y silenciar audio).
+const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -16,11 +17,31 @@ function rutaAyudante() {
 // su audio no se silencia, para que los tonos siempre se oigan.
 const PROCESO_PROPIO = path.basename(process.execPath, path.extname(process.execPath));
 
-function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutArranqueMs = TIMEOUT_ARRANQUE_MS, procesoPropio = PROCESO_PROPIO } = {}) {
+function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutArranqueMs = TIMEOUT_ARRANQUE_MS, procesoPropio = PROCESO_PROPIO, archivoSilenciados = null } = {}) {
   let hijo = null;
-  // PID de las apps que se silenciaron. Se guardan aquí (y no solo en el
-  // ayudante) para poder devolverles el sonido aunque el ayudante se reinicie.
+  // Lo que se bajó o silenció (una línea por app, ver ayudante.ps1). Se guarda
+  // aquí (y no solo en el ayudante) para poder devolver el sonido aunque el
+  // ayudante se reinicie, y también en disco: Windows recuerda el volumen de
+  // cada app, así que si la app se cierra a la fuerza hay que deshacerlo al
+  // volver a abrirla.
   let silenciados = [];
+  const guardarSilenciados = () => {
+    if (!archivoSilenciados) return;
+    try {
+      if (silenciados.length) fs.writeFileSync(archivoSilenciados, JSON.stringify({ items: silenciados }));
+      else fs.rmSync(archivoSilenciados, { force: true });
+    } catch { /* sin permiso de escritura: solo se pierde la recuperación */ }
+  };
+  async function recuperarSilenciados() {
+    if (!archivoSilenciados) return;
+    let items;
+    try { items = JSON.parse(fs.readFileSync(archivoSilenciados, 'utf8')).items; } catch { return; }
+    if (!Array.isArray(items) || !items.length) { fs.rmSync(archivoSilenciados, { force: true }); return; }
+    try {
+      await pedir('recuperar', { items: items.map(String) }, 8000);
+      fs.rmSync(archivoSilenciados, { force: true });
+    } catch { /* se reintenta en el próximo arranque */ }
+  }
   let siguienteId = 1;
   let recienArrancado = false;
   let timeoutsSeguidos = 0;
@@ -85,22 +106,33 @@ function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutAr
 
   return {
     // La primera petición compila el C# y tarda más; precalentar al arrancar.
-    calentar: () => pedir('proceso').then(() => pedir('editable', {}, 10000)).catch(() => {}),
+    calentar: async () => {
+      await pedir('proceso').catch(() => {});
+      await pedir('editable', {}, 10000).catch(() => {});
+      await recuperarSilenciados();
+    },
     procesoActivo: () => pedir('proceso').then((v) => v || '').catch(() => ''),
     // Identificador de la ventana activa ('' si no se pudo) y volver a
     // activarla antes de pegar.
     ventanaActiva: () => pedir('ventana').then((v) => (v && v !== '0' ? String(v) : '')).catch(() => ''),
     activarVentana: (ventana) => (ventana ? pedir('activar', { ventana }, 1500).then((v) => v === true).catch(() => false) : Promise.resolve(false)),
-    // Silencia las demás apps (no la propia).
-    silenciar: () => pedir('silenciar', { excluir: procesoPropio })
-      .then((pids) => { if (Array.isArray(pids)) silenciados = [...new Set([...silenciados, ...pids])]; })
+    // Baja o silencia las demás apps (no la propia): nivel 0 las silencia;
+    // entre 0 y 1 baja su volumen a esa fracción.
+    silenciar: (nivel = 0) => pedir('silenciar', { excluir: procesoPropio, nivel })
+      .then((items) => {
+        const lista = Array.isArray(items) ? items : items ? [items] : [];
+        silenciados = [...new Set([...silenciados, ...lista.map(String)])];
+        guardarSilenciados();
+      })
       .catch(() => {}),
     // null si no se pudo consultar (en ese caso no se corrige nada).
     teclasAbajo: (codigos) => pedir('teclas', { codigos }).then((v) => (Array.isArray(v) ? v : v == null ? [] : [v])).catch(() => null),
     restaurarAudio: () => {
-      const pids = silenciados;
+      const items = silenciados;
       silenciados = [];
-      return pedir('restaurar', { pids }).catch(() => { silenciados = [...new Set([...silenciados, ...pids])]; });
+      return pedir('restaurar', { items })
+        .then(() => guardarSilenciados())
+        .catch(() => { silenciados = [...new Set([...silenciados, ...items])]; });
     },
     // Texto del campo activo (UI Automation) o null. La primera vez carga las
     // librerías y tarda más.

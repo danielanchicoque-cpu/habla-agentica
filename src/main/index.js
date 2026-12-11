@@ -28,7 +28,8 @@ const AJUSTES_POR_DEFECTO = {
   aprenderCorrecciones: true, // aprende palabras que corriges después de pegar
   motorVoz: 'nube', // dónde se transcribe: nube (Groq), local o auto
   pulirEnNube: true, // pulir el texto con la IA de Groq (solo texto, nunca audio)
-  silenciarAudio: true,
+  silenciarAudio: true, // se conserva por compatibilidad; ahora manda audioAlDictar
+  audioAlDictar: 'bajar', // sonido de las demás apps al dictar: 'bajar', 'silenciar' o 'nada'
   abrirAlIniciar: true,
   modeloVoz: 'whisper-large-v3',
   modeloPulido: 'openai/gpt-oss-120b',
@@ -373,7 +374,7 @@ async function arrancar() {
   const promptsNuevos = actualizarBase(almacen.leer('prompts', null));
   if (promptsNuevos) almacen.escribir('prompts', promptsNuevos);
 
-  sistema = crearSistema();
+  sistema = crearSistema({ archivoSilenciados: path.join(dirDatos, 'silenciados.json') });
   sistema.calentar();
   const secretos = crearSecretos({ safeStorage, almacen, leerDpapi: leerDpapiGroq });
   const esperar = (ms) => new Promise((r) => setTimeout(r, ms));

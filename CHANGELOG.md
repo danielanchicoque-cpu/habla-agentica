@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.4.0
 
 **Dos atajos nuevos (opcionales, se eligen en Ajustes → Atajos).**
 - **Dictar y pegar traducido:** hablas en español y se pega en inglés (o portugués, francés, italiano o alemán; se elige en Ajustes).

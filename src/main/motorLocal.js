@@ -7,17 +7,27 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const net = require('node:net');
-const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
-const { Readable, Transform } = require('node:stream');
-const { pipeline } = require('node:stream/promises');
+const { puertoLibre, extraerConTar, buscarArchivo, cerrarServidorHuerfano, descargarVerificado: descargar } = require('./descargas');
 
 const WHISPER_CPP = 'https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2';
 // Commit fijo del repositorio de modelos: el archivo no puede cambiar de contenido.
 const MODELOS_HF = 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1';
 
+// Parakeet (NVIDIA, licencia CC-BY-4.0) corre con sherpa-onnx. El modelo y
+// el complemento de Node tienen huella SHA-256 fija, igual que whisper.cpp.
+// Idea tomada de OpenWhispr (MIT), que también ofrece Parakeet.
+const SHERPA_ONNX = '2.0.3';
+const MODELO_PARAKEET = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8';
+
 const MODELOS = {
+  parakeet: {
+    archivo: `${MODELO_PARAKEET}.tar.bz2`,
+    url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${MODELO_PARAKEET}.tar.bz2`,
+    sha256: '1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9',
+    bytes: 487211443,
+    carpeta: MODELO_PARAKEET, // viene comprimido: se descomprime en modelos/
+  },
   small: {
     archivo: 'ggml-small-q5_1.bin',
     url: `${MODELOS_HF}/ggml-small-q5_1.bin`,
@@ -57,7 +67,57 @@ const PAQUETES = {
     },
     modelo: 'turbo',
   },
+  parakeet: {
+    id: 'parakeet',
+    tipo: 'parakeet',
+    nombre: 'Parakeet (rápido en cualquier computador)',
+    detalle: 'Modelo de NVIDIA que entiende español. Menos de un segundo por dictado sin tarjeta gráfica (no usa tu diccionario como pista, pero sí lo aplica después).',
+    // Complemento de Node de sherpa-onnx: el código JS y el binario de Windows.
+    piezas: [
+      {
+        archivo: `sherpa-onnx-node-${SHERPA_ONNX}.tgz`,
+        url: `https://registry.npmjs.org/sherpa-onnx-node/-/sherpa-onnx-node-${SHERPA_ONNX}.tgz`,
+        sha256: 'aef90cc7c7923266e58e1f52405ac1967ea3a3a4478602301e3b9e3e683a1380',
+        bytes: 15082,
+        carpeta: path.join('node_modules', 'sherpa-onnx-node'),
+      },
+      {
+        archivo: `sherpa-onnx-win-x64-${SHERPA_ONNX}.tgz`,
+        url: `https://registry.npmjs.org/sherpa-onnx-win-x64/-/sherpa-onnx-win-x64-${SHERPA_ONNX}.tgz`,
+        sha256: 'a965ef89c99381d99e0ae45e94021df6e2bd4db47f5cf97914dbde2507f32191',
+        bytes: 8958589,
+        carpeta: path.join('node_modules', 'sherpa-onnx-win-x64'),
+      },
+    ],
+    modelo: 'parakeet',
+  },
 };
+
+// Piezas que se descargan para un paquete (whisper.cpp trae una sola).
+const piezasDe = (paquete) => paquete.piezas || [paquete.motor];
+const bytesDe = (paquete) => piezasDe(paquete).reduce((n, p) => n + (p.bytes || 0), 0);
+
+// WAV PCM de 16 bits (el que arma la pastilla) → muestras Float32 de -1 a 1.
+function muestrasWav(wav) {
+  const b = Buffer.isBuffer(wav) ? wav : Buffer.from(wav);
+  if (b.length < 12 || b.toString('ascii', 0, 4) !== 'RIFF' || b.toString('ascii', 8, 12) !== 'WAVE') throw new Error('El audio no es un WAV válido.');
+  let pos = 12;
+  let hz = 16000;
+  while (pos + 8 <= b.length) {
+    const id = b.toString('ascii', pos, pos + 4);
+    const tam = b.readUInt32LE(pos + 4);
+    if (id === 'fmt ') hz = b.readUInt32LE(pos + 12);
+    if (id === 'data') {
+      const fin = Math.min(b.length, pos + 8 + tam);
+      const n = Math.floor((fin - pos - 8) / 2);
+      const muestras = new Float32Array(n);
+      for (let i = 0; i < n; i++) muestras[i] = b.readInt16LE(pos + 8 + i * 2) / 32768;
+      return { muestras, hz };
+    }
+    pos += 8 + tam + (tam % 2);
+  }
+  throw new Error('El WAV no trae audio.');
+}
 
 const INACTIVO_MS = 30 * 60 * 1000; // sin dictar este tiempo, se libera la memoria
 const ESPERA_ARRANQUE_MS = 90 * 1000;
@@ -69,63 +129,6 @@ class ErrorLocal extends Error {
     this.name = 'ErrorLocal';
     this.tipo = tipo; // sin-instalar | arranque | transcripcion
   }
-}
-
-function hashArchivo(ruta) {
-  return new Promise((resolver, rechazar) => {
-    const h = crypto.createHash('sha256');
-    fs.createReadStream(ruta).on('data', (d) => h.update(d)).on('error', rechazar).on('end', () => resolver(h.digest('hex')));
-  });
-}
-
-function puertoLibre() {
-  return new Promise((resolver, rechazar) => {
-    const s = net.createServer();
-    s.on('error', rechazar);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address();
-      s.close(() => resolver(port));
-    });
-  });
-}
-
-// Descomprime con el tar que trae Windows 10 y 11 (entiende .zip).
-function extraerConTar(zip, destino) {
-  return new Promise((resolver, rechazar) => {
-    fs.mkdirSync(destino, { recursive: true });
-    execFile('tar.exe', ['-xf', zip, '-C', destino], { windowsHide: true, maxBuffer: 1 << 20 }, (error, _salida, stderr) => {
-      if (error) rechazar(new Error(`No se pudo descomprimir el motor: ${(stderr || error.message).toString().slice(0, 200)}`));
-      else resolver();
-    });
-  });
-}
-
-function buscarArchivo(dir, nombre) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    const ruta = path.join(dir, e.name);
-    if (e.isDirectory()) {
-      const r = buscarArchivo(ruta, nombre);
-      if (r) return r;
-    } else if (e.name.toLowerCase() === nombre) {
-      return ruta;
-    }
-  }
-  return null;
-}
-
-// Si la app se cerró a la fuerza, su servidor pudo quedar vivo ocupando la
-// memoria. Solo se cierra un proceso que de verdad sea whisper-server.exe.
-function cerrarServidorHuerfano(rutaPid) {
-  return new Promise((resolver) => {
-    let pid;
-    try { pid = Number(fs.readFileSync(rutaPid, 'utf8').trim()); } catch { resolver(); return; }
-    fs.rmSync(rutaPid, { force: true });
-    if (!Number.isInteger(pid) || pid <= 0) { resolver(); return; }
-    execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 5000 }, (error, salida) => {
-      if (error || !/whisper-server\.exe/i.test(String(salida))) { resolver(); return; }
-      execFile('taskkill', ['/PID', String(pid), '/F'], { windowsHide: true, timeout: 5000 }, () => resolver());
-    });
-  });
 }
 
 // ¿Hay tarjeta NVIDIA? Sirve para recomendar el paquete rápido.
@@ -146,13 +149,15 @@ function crearMotorLocal({
   extraer = extraerConTar,
   lanzar = spawn,
   elegirPuerto = puertoLibre,
-  limpiarHuerfano = cerrarServidorHuerfano,
+  limpiarHuerfano = (rutaPid) => cerrarServidorHuerfano(rutaPid, /whisper-server\.exe|sherpa-onnx-offline-websocket-server\.exe/i),
   alCambiar = () => {},
   programar = setTimeout,
   cancelarProgramado = clearTimeout,
   inactivoMs = INACTIVO_MS,
   hilos = 6,
   catalogo = { paquetes: PAQUETES, modelos: MODELOS },
+  // Carga el complemento de sherpa-onnx instalado (para Parakeet).
+  cargarSherpa = (dirInstalado) => require(path.join(dirInstalado, 'node_modules', 'sherpa-onnx-node')),
 }) {
   const rutaEstado = path.join(dir, 'estado.json');
   const rutaPid = path.join(dir, 'servidor.pid');
@@ -184,35 +189,7 @@ function crearMotorLocal({
   const avisar = () => alCambiar(estado());
 
   // ---------- descarga verificada ----------
-  async function descargarVerificado({ url, destino, sha256, bytes }, alProgreso, senal) {
-    if (fs.existsSync(destino) && (await hashArchivo(destino)) === sha256) { alProgreso(1); return; }
-    fs.mkdirSync(path.dirname(destino), { recursive: true });
-    const parcial = `${destino}.parcial`;
-    const res = await fetchFn(url, { signal: senal });
-    if (!res.ok) throw new Error(`La descarga falló (código ${res.status}).`);
-    const total = Number(res.headers.get('content-length')) || bytes;
-    const h = crypto.createHash('sha256');
-    let recibido = 0;
-    const medir = new Transform({
-      transform(trozo, _enc, listo) {
-        h.update(trozo);
-        recibido += trozo.length;
-        alProgreso(Math.min(1, recibido / total));
-        listo(null, trozo);
-      },
-    });
-    try {
-      await pipeline(Readable.fromWeb(res.body), medir, fs.createWriteStream(parcial));
-    } catch (e) {
-      fs.rmSync(parcial, { force: true });
-      throw e;
-    }
-    if (h.digest('hex') !== sha256) {
-      fs.rmSync(parcial, { force: true });
-      throw new Error('El archivo descargado no coincide con la huella esperada, por seguridad no se usó.');
-    }
-    fs.renameSync(parcial, destino);
-  }
+  const descargarVerificado = (archivo, alProgreso, senal) => descargar(archivo, alProgreso, senal, fetchFn);
 
   async function instalar(variante) {
     const paquete = catalogo.paquetes[variante];
@@ -224,23 +201,39 @@ function crearMotorLocal({
     avisar();
     try {
       const modelo = catalogo.modelos[paquete.modelo];
-      const zip = path.join(dir, 'descargas', paquete.motor.archivo);
-      const peso = paquete.motor.bytes + modelo.bytes;
-      const avance = (parteAntes, parteBytes) => (f) => {
-        instalando.progreso = (parteAntes + f * parteBytes) / peso;
+      const piezas = piezasDe(paquete);
+      const peso = bytesDe(paquete) + modelo.bytes;
+      let hecho = 0;
+      const avance = (parteBytes) => (f) => {
+        instalando.progreso = Math.min(1, (hecho + f * parteBytes) / peso);
         avisar();
       };
       instalando.etapa = 'motor';
-      await descargarVerificado({ ...paquete.motor, destino: zip }, avance(0, paquete.motor.bytes), control.signal);
+      for (const pieza of piezas) {
+        await descargarVerificado({ ...pieza, destino: path.join(dir, 'descargas', pieza.archivo) }, avance(pieza.bytes || 0), control.signal);
+        hecho += pieza.bytes || 0;
+      }
       instalando.etapa = 'modelo';
-      await descargarVerificado({ ...modelo, destino: path.join(dirModelos, modelo.archivo) }, avance(paquete.motor.bytes, modelo.bytes), control.signal);
+      const archivoModelo = path.join(dirModelos, modelo.archivo);
+      const modeloListo = modelo.carpeta && fs.existsSync(path.join(dirModelos, modelo.carpeta, 'tokens.txt'));
+      if (!modeloListo) await descargarVerificado({ ...modelo, destino: archivoModelo }, avance(modelo.bytes), control.signal);
       instalando.etapa = 'extrayendo';
       instalando.progreso = 1;
       avisar();
       await detener();
       fs.rmSync(dirMotor(variante), { recursive: true, force: true });
-      await extraer(zip, dirMotor(variante));
-      if (!buscarArchivo(dirMotor(variante), 'whisper-server.exe')) throw new Error('El motor descargado no trae el servidor esperado.');
+      for (const pieza of piezas) {
+        const archivo = path.join(dir, 'descargas', pieza.archivo);
+        // Los paquetes de npm traen todo dentro de "package/": se quita ese nivel.
+        if (pieza.carpeta) await extraer(archivo, path.join(dirMotor(variante), pieza.carpeta), { niveles: 1 });
+        else await extraer(archivo, dirMotor(variante));
+      }
+      if (modelo.carpeta && !modeloListo) {
+        await extraer(archivoModelo, dirModelos);
+        fs.rmSync(archivoModelo, { force: true }); // ya descomprimido, ocupa medio giga
+      }
+      const esperado = paquete.tipo === 'parakeet' ? 'sherpa-onnx.node' : 'whisper-server.exe';
+      if (!buscarArchivo(dirMotor(variante), esperado)) throw new Error(paquete.tipo === 'parakeet' ? 'El paquete descargado no trae el complemento esperado.' : 'El motor descargado no trae el servidor esperado.');
       fs.rmSync(path.join(dir, 'descargas'), { recursive: true, force: true });
       fs.writeFileSync(rutaEstado, JSON.stringify({ variante, instaladoEn: new Date().toISOString() }));
       instalado = { variante };
@@ -268,6 +261,29 @@ function crearMotorLocal({
   }
 
   // ---------- servidor ----------
+  // Parakeet: el modelo queda cargado en memoria (no hay proceso aparte) y
+  // cada dictado se transcribe sin bloquear la app (decodeAsync).
+  async function cargarParakeet(paquete) {
+    const modelo = catalogo.modelos[paquete.modelo];
+    const m = path.join(dirModelos, modelo.carpeta);
+    const archivos = ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'].map((a) => path.join(m, a));
+    if (archivos.some((a) => !fs.existsSync(a))) throw new ErrorLocal('sin-instalar', 'Faltan archivos del modo local. Instálalo de nuevo en Ajustes.');
+    let sherpa;
+    try {
+      sherpa = cargarSherpa(dirMotor(instalado.variante));
+    } catch (e) {
+      throw new ErrorLocal('arranque', /dll|module could not be found|especificado/i.test(e.message)
+        ? 'Al motor local le falta "Microsoft Visual C++ Redistributable". Instálalo desde microsoft.com y reintenta.'
+        : `El motor local no pudo cargar: ${e.message.slice(0, 160)}`);
+    }
+    const [encoder, decoder, joiner, tokens] = archivos;
+    const reconocedor = await sherpa.OfflineRecognizer.createAsync({
+      featConfig: { sampleRate: 16000, featureDim: 80 },
+      modelConfig: { transducer: { encoder, decoder, joiner }, tokens, numThreads: hilos, provider: 'cpu', modelType: 'nemo_transducer', debug: 0 },
+    });
+    return { tipo: 'parakeet', reconocedor };
+  }
+
   function rutasInstaladas() {
     const paquete = catalogo.paquetes[instalado.variante];
     const exe = buscarArchivo(dirMotor(instalado.variante), 'whisper-server.exe');
@@ -302,6 +318,12 @@ function crearMotorLocal({
     if (servidor) return servidor;
     if (arrancando) return arrancando;
     arrancando = (async () => {
+      const paquete = catalogo.paquetes[instalado.variante];
+      if (paquete.tipo === 'parakeet') {
+        servidor = await cargarParakeet(paquete);
+        avisar();
+        return servidor;
+      }
       const { exe, modelo, gpu } = rutasInstaladas();
       await limpiarHuerfano(rutaPid);
       const puerto = await elegirPuerto();
@@ -337,8 +359,11 @@ function crearMotorLocal({
     const s = servidor;
     servidor = null;
     if (s) {
-      try { s.proceso.kill(); } catch { /* ya terminó */ }
-      fs.rmSync(rutaPid, { force: true });
+      if (s.proceso) {
+        try { s.proceso.kill(); } catch { /* ya terminó */ }
+        fs.rmSync(rutaPid, { force: true });
+      }
+      // Parakeet: soltar el reconocedor libera la memoria del modelo.
       avisar();
     }
   }
@@ -350,7 +375,16 @@ function crearMotorLocal({
   }
 
   // ---------- transcripción ----------
+  async function pedirParakeet(s, wav) {
+    const { muestras, hz } = muestrasWav(wav);
+    const flujo = s.reconocedor.createStream();
+    flujo.acceptWaveform({ sampleRate: hz, samples: muestras });
+    await s.reconocedor.decodeAsync(flujo);
+    return String(s.reconocedor.getResult(flujo).text || '').replace(/\s+/g, ' ').trim();
+  }
+
   async function pedir(s, wav, pista, idioma) {
+    if (s.tipo === 'parakeet') return pedirParakeet(s, wav);
     const form = new FormData();
     form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav');
     form.append('response_format', 'json');
@@ -396,9 +430,9 @@ function crearMotorLocal({
       id: p.id,
       nombre: p.nombre,
       detalle: p.detalle,
-      megas: Math.round((p.motor.bytes + catalogo.modelos[p.modelo].bytes) / 1e6),
+      megas: Math.round((bytesDe(p) + catalogo.modelos[p.modelo].bytes) / 1e6),
     })),
   };
 }
 
-module.exports = { crearMotorLocal, detectarHardware, ErrorLocal, PAQUETES, MODELOS };
+module.exports = { crearMotorLocal, detectarHardware, muestrasWav, ErrorLocal, PAQUETES, MODELOS };

@@ -20,7 +20,7 @@ let localInstalado;
 const esperarCola = (o) => o.colaVacia();
 
 function ajustes(extra) {
-  almacen.escribir('ajustes', { silenciarAudio: false, sonidos: true, micId: 'mic1', ...extra });
+  almacen.escribir('ajustes', { silenciarAudio: false, sonidos: true, micId: 'mic1', espacioFinal: false, ...extra });
 }
 
 beforeEach(() => {

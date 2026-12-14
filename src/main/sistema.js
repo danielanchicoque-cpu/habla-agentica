@@ -12,8 +12,15 @@ function rutaAyudante() {
   return path.join(__dirname, 'ayudante.ps1').replace('app.asar', 'app.asar.unpacked');
 }
 
-function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutArranqueMs = TIMEOUT_ARRANQUE_MS } = {}) {
+// Nombre del proceso de la app (HablaAgentica, o electron en desarrollo):
+// su audio no se silencia, para que los tonos siempre se oigan.
+const PROCESO_PROPIO = path.basename(process.execPath, path.extname(process.execPath));
+
+function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutArranqueMs = TIMEOUT_ARRANQUE_MS, procesoPropio = PROCESO_PROPIO } = {}) {
   let hijo = null;
+  // PID de las apps que se silenciaron. Se guardan aquí (y no solo en el
+  // ayudante) para poder devolverles el sonido aunque el ayudante se reinicie.
+  let silenciados = [];
   let siguienteId = 1;
   let recienArrancado = false;
   let timeoutsSeguidos = 0;
@@ -78,15 +85,30 @@ function crearSistema({ ruta = rutaAyudante(), timeoutMs = TIMEOUT_MS, timeoutAr
 
   return {
     // La primera petición compila el C# y tarda más; precalentar al arrancar.
-    calentar: () => pedir('proceso').catch(() => {}),
+    calentar: () => pedir('proceso').then(() => pedir('editable', {}, 10000)).catch(() => {}),
     procesoActivo: () => pedir('proceso').then((v) => v || '').catch(() => ''),
-    silenciar: () => pedir('silenciar').catch(() => {}),
+    // Identificador de la ventana activa ('' si no se pudo) y volver a
+    // activarla antes de pegar.
+    ventanaActiva: () => pedir('ventana').then((v) => (v && v !== '0' ? String(v) : '')).catch(() => ''),
+    activarVentana: (ventana) => (ventana ? pedir('activar', { ventana }, 1500).then((v) => v === true).catch(() => false) : Promise.resolve(false)),
+    // Silencia las demás apps (no la propia).
+    silenciar: () => pedir('silenciar', { excluir: procesoPropio })
+      .then((pids) => { if (Array.isArray(pids)) silenciados = [...new Set([...silenciados, ...pids])]; })
+      .catch(() => {}),
     // null si no se pudo consultar (en ese caso no se corrige nada).
     teclasAbajo: (codigos) => pedir('teclas', { codigos }).then((v) => (Array.isArray(v) ? v : v == null ? [] : [v])).catch(() => null),
-    restaurarAudio: () => pedir('restaurar').catch(() => {}),
+    restaurarAudio: () => {
+      const pids = silenciados;
+      silenciados = [];
+      return pedir('restaurar', { pids }).catch(() => { silenciados = [...new Set([...silenciados, ...pids])]; });
+    },
     // Texto del campo activo (UI Automation) o null. La primera vez carga las
     // librerías y tarda más.
+    // 'si' | 'no' | 'desconocido': ¿hay un campo de texto con el foco para pegar?
+    campoEditable: () => pedir('editable', {}, 2000).then((v) => (v === 'si' || v === 'no' ? v : 'desconocido')).catch(() => 'desconocido'),
     textoEnfocado: () => pedir('texto', {}, 5000).then((v) => (typeof v === 'string' && v ? v : null)).catch(() => null),
+    // ¿Quedaron apps silenciadas? (para devolverles el sonido si algo falló)
+    haySilenciados: () => silenciados.length > 0,
     cerrar,
     reinicios: () => reinicios,
   };

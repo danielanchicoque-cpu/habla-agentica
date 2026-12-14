@@ -148,3 +148,17 @@ describe('portapapelesElectron', () => {
     expect(cb.items()).toEqual([]);
   });
 });
+
+describe('pegar en terminales', () => {
+  it('usa Ctrl+Shift+V cuando el destino es una terminal', async () => {
+    const log = [];
+    const pp = {
+      respaldar: async () => 'r', restaurar: async () => {}, escribirTexto: async () => {},
+      leerTexto: async () => '', limpiar: async () => {},
+    };
+    const p = crearPegador({ portapapeles: pp, teclado: { tap: (t) => log.push(t.join('+')) }, modificadoresPresionados: () => false, esperar: async () => {} });
+    await p.pegar('ls', { terminal: true });
+    await p.pegar('hola');
+    expect(log).toEqual(['ctrl+shift+v', 'ctrl+v']);
+  });
+});

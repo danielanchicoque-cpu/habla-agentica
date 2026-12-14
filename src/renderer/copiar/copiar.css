@@ -1,0 +1,71 @@
+@font-face {
+  font-family: 'Geist';
+  src: url('../../../assets/fuentes/Geist-Variable.woff2') format('woff2');
+  font-weight: 100 900;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: 'Geist', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  user-select: none;
+}
+
+#tarjeta {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 20px;
+  background: #0A0A0C;
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: #fff;
+  opacity: 0;
+  transform: translateY(6px) scale(.98);
+  transition: opacity 160ms ease-out, transform 200ms cubic-bezier(.2, .9, .25, 1);
+}
+#tarjeta.visible { opacity: 1; transform: none; }
+
+.cabecera { display: flex; align-items: center; gap: 10px; }
+.logo { width: 18px; height: 11px; fill: #fff; flex: none; }
+.pista { flex: 1; font-size: 12px; color: rgba(255, 255, 255, .5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.cerrar {
+  width: 24px; height: 24px; flex: none; border-radius: 50%; padding: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid rgba(255, 255, 255, .25);
+  transition: background-color 120ms, transform 80ms;
+}
+.cerrar:hover { background: rgba(255, 255, 255, .12); }
+.cerrar:active { transform: scale(.92); }
+.cerrar svg { width: 10px; height: 10px; fill: none; stroke: #fff; stroke-width: 1.6; stroke-linecap: round; }
+
+#texto {
+  flex: 1;
+  margin: 0;
+  overflow-y: auto;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  user-select: text;
+}
+#texto::-webkit-scrollbar { width: 6px; }
+#texto::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .2); border-radius: 3px; }
+
+.pie { display: flex; justify-content: flex-end; }
+.copiar {
+  min-width: 72px; padding: 7px 16px; border: 0; border-radius: 12px; cursor: pointer;
+  background: #fff; color: #0A0A0C; font: 600 13px 'Geist', 'Segoe UI', sans-serif;
+  transition: background-color 120ms, transform 80ms;
+}
+.copiar:hover { background: #E9E5F5; }
+.copiar:active { transform: scale(.96); }
+.copiar.hecho { background: #A78BFA; color: #fff; }
+
+@media (prefers-reduced-motion: reduce) {
+  #tarjeta { transition: none; transform: none; }
+}
